@@ -113,7 +113,7 @@ test('角色控制语、斜杠命令与观察者按原有顺序处理，消费�
   assert.deepEqual(background.calls, ['quote', 'session', 'archive']);
 });
 
-test('预检先拒绝再观察身份，gateV2 关闭保留默认 flag', () => {
+test('预检先拒绝再观察身份，历史配置不影响成员策略', () => {
   for (const enabled of [true, false]) {
     const calls = [];
     const flags = { respond: false, converse: true, context: false, memory: false };
@@ -129,9 +129,9 @@ test('预检先拒绝再观察身份，gateV2 关闭保留默认 flag', () => {
     assert.equal(calls.length, 1);
     allowed = true;
     const prepared = f.prepareIncoming('group', '789', group([]), cfg);
-    assert.equal(calls[1].applyMemberPolicy, enabled);
+    assert.equal(calls[1].applyMemberPolicy ?? true, true);
     assert.equal(calls[2].qq, '111');
-    assert.deepEqual(prepared.flags, enabled ? flags : { respond: true, converse: true, context: true, memory: true });
+    assert.deepEqual(prepared.flags, flags);
   }
 });
 

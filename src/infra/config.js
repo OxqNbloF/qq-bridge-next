@@ -1,4 +1,5 @@
 import { adaptLegacyConfig } from './legacy-config.js';
+import { readProfileConfig } from './profile-config.js';
 // 读取 config.json 并套默认值；读坏就抛，不静默回落
 import { normalizeOwnerQQ, normalizeIdList } from '../policy/access.js';
 import { REASONING_EFFORT_DEFAULT, normalizeReasoningEffort } from '../policy/mode.js';
@@ -10,7 +11,9 @@ export function loadConfig({ configFile, readJsonSafe, discoverDshLaunchToken, l
   const raw = readJsonSafe(p, null, true);
   const file = raw && typeof raw === 'object' && !Array.isArray(raw) ? adaptLegacyConfig(raw) : raw;
   if (!file || typeof file !== 'object' || Array.isArray(file)) throw new Error(`配置格式错误：${p}`);
+  const profileConfig = readProfileConfig(file);
   const cfg = {
+    ...profileConfig,
     dsh: {
       baseUrl: 'http://127.0.0.1:3080',
       provider: 'deepseek-official',
@@ -24,7 +27,8 @@ export function loadConfig({ configFile, readJsonSafe, discoverDshLaunchToken, l
       // 是否允许把 launch token 发往非回环地址（默认否）
       allowRemote: false,
       autoDiscoverPort: true,
-      ...(file.dsh ?? {})
+      ...(file.dsh ?? {}),
+      ...(profileConfig.backends['dsh-web']?.baseUrl ? { baseUrl: profileConfig.backends['dsh-web'].baseUrl } : {}),
     },
     snowluma: { wsUrl: 'ws://127.0.0.1:3001', accessToken: '', ...(file.snowluma ?? {}) },
     // 非空则所有会话固定用该目录
@@ -314,7 +318,6 @@ export function loadConfig({ configFile, readJsonSafe, discoverDshLaunchToken, l
 
   // 架构改造灰度开关，默认全关（docs/architecture-refactor.md §12）
   cfg.modes = {
-    engine: Object.fromEntries(['chat', 'closed-agent', 'reserved', 'reserved2'].map((mode) => [mode, file.modes?.engine?.[mode] === true])),
     defaults: Object.fromEntries(['group', 'private'].flatMap((kind) => {
       const mode = file.modes?.defaults?.[kind];
       if (mode === undefined) return [];
@@ -322,12 +325,8 @@ export function loadConfig({ configFile, readJsonSafe, discoverDshLaunchToken, l
       return [[kind, mode]];
     })),
   };
-  cfg.architecture = {
-    gateV2: file.architecture?.gateV2 === true,
-    schedulerV2: {
-      ...Object.fromEntries(['chat', 'closed-agent', 'reserved', 'reserved2', 'shadow'].map((mode) => [mode, file.architecture?.schedulerV2?.[mode] === true])),
-      maxConcurrent: Math.min(64, Math.max(1, Math.floor(Number(file.architecture?.schedulerV2?.maxConcurrent) || 4))),
-    },
+  cfg.scheduler = {
+    maxConcurrent: Math.min(64, Math.max(1, Math.floor(Number(file.scheduler?.maxConcurrent ?? file.architecture?.schedulerV2?.maxConcurrent) || 4))),
   };
   return cfg;
 }

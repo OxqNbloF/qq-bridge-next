@@ -1,28 +1,12 @@
 // 门禁成员策略管理；校验与持久化由 member-policy store 负责
 import { ROUTE_NEXT } from '../../../infra/http/route-next.js';
+import { matchParamRoute } from '../../../infra/http/server.js';
 import { FLAG_KEYS, MEMBER_MODES } from '../../../gate/decide.js';
 import { validateMemberPolicyDoc } from '../../../store/member-policy.js';
 
 const GROUP_RE = /^(?:group:)?([1-9]\d{0,15})$/;
 const QQ_RE = /^[1-9]\d{0,15}$/;
 const MAX_ENTRIES = 5000;
-
-// 按参数化路由模板匹配 pathname 并提取非空路径参数
-function matchParamRoute(pattern, pathname) {
-  const expected = pattern.split('/');
-  const actual = pathname.split('/');
-  if (expected.length !== actual.length) return null;
-  const params = {};
-  for (let i = 0; i < expected.length; i++) {
-    if (expected[i].startsWith(':')) {
-      if (!actual[i]) return null;
-      params[expected[i].slice(1)] = actual[i];
-    } else if (expected[i] !== actual[i]) {
-      return null;
-    }
-  }
-  return params;
-}
 
 export function createConsoleGateRoutes(b) {
   return async function consoleGateRoutes(rq) {
@@ -55,7 +39,7 @@ export function createConsoleGateRoutes(b) {
     const ensureLoaded = (rq) => {
       if (typeof b.ensureMemberPolicyLoaded === 'function') {
         if (b.ensureMemberPolicyLoaded()) return true;
-      } else if (b.cfg?.architecture?.gateV2 === true) {
+      } else {
         return true;
       }
       rq.sendJson({ ok: false, error: '成员策略尚未加载，无法读写' }, 503);
@@ -66,7 +50,6 @@ export function createConsoleGateRoutes(b) {
       mode: policy?.mode ?? 'all',
       updatedAt: policy?.updatedAt ?? null,
       updatedBy: policy?.updatedBy ?? null,
-      gateV2: b.cfg.architecture?.gateV2 === true,
       policyBroken: b.memberPolicySnapshot().policyBroken,
       policyEpoch: b.memberPolicySnapshot().policyEpoch,
       entries: Object.entries(policy?.rules ?? {}).map(([qq, rule]) => ({

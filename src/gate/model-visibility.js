@@ -3,7 +3,7 @@ import { canonicalV2Key } from '../policy/access.js';
 // Context visibility is a read-time decision; stored privacy markers remain a floor.
 export function modelMessageVisible(b, key, message) {
   if (!message || message.noContext || message.no_context) return false;
-  if (!b.cfg.architecture?.gateV2) return true;
+
   const canonical = canonicalV2Key(key);
   if (!canonical) return false;
   const [kind, id] = canonical.split(':');
@@ -23,7 +23,7 @@ export function modelMessageVisible(b, key, message) {
 const QQ_RE = /^[1-9]\d{0,15}$/;
 
 export function modelMemberVisible(b, key, subjectUid, { isImpression = false } = {}) {
-  if (!b.cfg.architecture?.gateV2 || !b.gateDecide) return true;
+  if (!b.gateDecide) return true;
   const canonical = canonicalV2Key(key);
   if (!canonical) return false;
   const [kind, id] = canonical.split(':');

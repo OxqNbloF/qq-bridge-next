@@ -3,11 +3,10 @@
 // 用法：node scripts/test-tool-surface-contract.mjs
 // 传 --update 重写快照；不连 QQ/DSH，只问工具清单
 import fs from 'node:fs';
-import os from 'node:os';
+import { capabilityClient } from './capability-client-fixture.mjs';
+import { createCapabilityRegistry } from '../src/runtime/capability-registry.js';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { Client } from '@modelcontextprotocol/sdk/client/index.js';
-import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SNAPSHOT_DIR = path.join(ROOT, 'tests', 'contracts');
@@ -24,27 +23,9 @@ const pass = (message) => console.log(`PASS ${message}`);
 // ── 1. 源码里注册了哪些工具 ──
 // 从源码里找出注册的全部工具名
 function sourceToolNames() {
-  const source = fs.readFileSync(path.join(ROOT, 'src', 'mcp-snowluma-safe.js'), 'utf8');
-  const names = [...source.matchAll(/server\.tool\(\s*'(qq_[a-z0-9_]+)'/g)].map((m) => m[1]);
-  const dup = names.filter((n, i) => names.indexOf(n) !== i);
-  if (dup.length) fail(`源码里重复注册：${dup.join(', ')}`);
-  return [...new Set(names)].sort();
+  return [...createCapabilityRegistry({}).list()].map(({ action }) => action.toolName).filter(Boolean).sort();
 }
 
-// ── 2. 真起服务，看实际注册的工具 ──
-// 在临时目录搭一份能启动的副本
-function makeRoot({ mode, config }) {
-  const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'qqb-tool-surface-'));
-  fs.cpSync(path.join(ROOT, 'src'), path.join(temp, 'src'), { recursive: true });
-  fs.copyFileSync(path.join(ROOT, 'package.json'), path.join(temp, 'package.json'));
-  fs.symlinkSync(path.join(ROOT, 'node_modules'), path.join(temp, 'node_modules'), 'junction');
-  fs.mkdirSync(path.join(temp, 'state'));
-  fs.writeFileSync(path.join(temp, 'state', 'mode.json'), JSON.stringify({ mode }));
-  fs.writeFileSync(path.join(temp, 'config.json'), JSON.stringify(config));
-  return temp;
-}
-
-// 取工具的入参名单和必填项
 function shapeOf(tool) {
   const schema = tool.inputSchema ?? {};
   return {
@@ -55,25 +36,12 @@ function shapeOf(tool) {
 
 // 真起服务，问它注册了哪些工具
 async function listRuntimeTools(profile) {
-  const temp = makeRoot(profile);
-  const transport = new StdioClientTransport({
-    command: process.execPath,
-    args: [path.join(temp, 'src', 'mcp-snowluma-safe.js')],
-    cwd: temp,
-    stderr: 'pipe',
-    env: { ...process.env, QQ_BRIDGE_SELF_KEY: '' },
-  });
-  const client = new Client({ name: 'tool-surface-contract', version: '0.0.0' });
+  const fixture = await capabilityClient({ ...profile, key: profile.mode === 'closed-agent' ? 'private:123' : 'group:456',
+    config: { ...profile.config, ownerQQ: 123, allow: { private: [123], groups: [456] }, consolePort: 0 } });
   try {
-    await client.connect(transport);
-    const { tools } = await client.listTools();
-    const out = {};
-    for (const tool of [...tools].sort((a, b) => a.name.localeCompare(b.name))) out[tool.name] = shapeOf(tool);
-    return out;
-  } finally {
-    try { await client.close(); } catch {}
-    fs.rmSync(temp, { recursive: true, force: true });
-  }
+    const { tools } = await fixture.client.listTools();
+    return Object.fromEntries(tools.sort((a, b) => a.name.localeCompare(b.name)).map(tool => [tool.name, shapeOf(tool)]));
+  } finally { await fixture.close(); }
 }
 
 const example = JSON.parse(fs.readFileSync(path.join(ROOT, 'config.example.json'), 'utf8'));

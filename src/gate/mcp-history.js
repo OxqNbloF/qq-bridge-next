@@ -13,7 +13,7 @@ export function filterAndProjectGroupHistory({ groupId, data, cfg = {}, policy =
   const visibleMsg = (msg) => {
     if (!msg || typeof msg !== 'object') return false;
     if (msg.noContext || msg.no_context) return false;
-    if (safeCfg.architecture?.gateV2 !== true) return true;
+
     const sender = String(msg.user_id ?? msg.userId ?? msg.sender?.user_id ?? msg.sender?.qq ?? msg.sender_id ?? '');
     const isSelf = msg.isSelf === true || msg.from === 'bot' || (msg.self_id != null && sender && sender === String(msg.self_id));
     if (isSelf) return true;

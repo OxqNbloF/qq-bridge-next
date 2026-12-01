@@ -100,7 +100,7 @@ console.log('## 各入口 import 的符号都真实存在');
     { base: voiceToolDir(), rel: 'voice-gui.mjs', tool: true },
     { base: voiceToolDir(), rel: 'voice-cli.mjs', tool: true },
     { base: ROOT, rel: 'scripts/send-voice.mjs', tool: false },
-    { base: ROOT, rel: 'src/app.js', tool: false }
+    { base: ROOT, rel: 'src/main.js', tool: false }
   ];
   for (const { base, rel, tool } of entries) {
     const file = path.join(base, rel);
@@ -142,11 +142,10 @@ console.log('## qq-bridge 语音系统：路由与开关');
 
 console.log('## qq-bridge 语音系统：MCP 工具与开关映射');
 {
-  const mcp = read('src/mcp-snowluma-safe.js');
-  ok(mcp.includes("'qq_send_voice'"), '注册 qq_send_voice');
-  ok(mcp.includes("'qq_list_voices'"), '注册 qq_list_voices');
-  ok(/qq_send_voice: 'sendVoice'/.test(mcp) && /qq_list_voices: 'sendVoice'/.test(mcp), '两个工具都受 sendVoice 开关控制');
-  ok(/voice\?\.enabled !== false/.test(mcp), '注册期也检查 voice.enabled（关闭时不注册，省 token）');
+  const { default: voice } = await import('../src/capabilities/voice/index.js');
+  ok(voice.actions.send.toolName === 'qq_send_voice' && voice.actions.list.toolName === 'qq_list_voices', '注册发送与列出语音');
+  ok(Object.values(voice.actions).every(action => action.toolFlag === 'sendVoice'), '语音动作受 sendVoice 开关控制');
+  ok(!voice.actions.send.inputSchema.safeParse({ path: '/outside' }).success, '语音动作拒绝路径参数');
   const bridge = readBridgeSource();
   ok(/sendVoice: 'qq_send_voice \/ qq_list_voices'/.test(bridge), 'qq_get_prompt 的 toolMap 含语音工具');
   ok(/'sendVoice'\]/.test(bridge), 'config API 的 toolFlags 含 sendVoice');

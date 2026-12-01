@@ -3,6 +3,7 @@
 // 2. 看取网页的函数会不会拦住本机地址（安全要求）
 // 3. 桥接在跑时，看发图片的接口能不能用
 // 运行：node scripts/test-vision-media.mjs
+import { conversationDocumentPaths, readConversationState } from '../src/store/conversation-documents.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -52,11 +53,11 @@ try {
 
 // 3. 桥接在跑时，试发图片的接口（可选）
 const consoleTokenFile = path.join(ROOT, 'state', 'console-token');
-const socialV2File = path.join(ROOT, 'state', 'social-v2.json');
-if (fs.existsSync(consoleTokenFile) && fs.existsSync(socialV2File)) {
+const conversationFiles = conversationDocumentPaths(path.join(ROOT, 'state', 'social-v2.json'));
+if (fs.existsSync(consoleTokenFile) && (fs.existsSync(conversationFiles.windows) || fs.existsSync(conversationFiles.legacy))) {
   try {
     const consoleToken = fs.readFileSync(consoleTokenFile, 'utf8').trim();
-    const social = JSON.parse(fs.readFileSync(socialV2File, 'utf8'));
+    const social = readConversationState(conversationFiles);
     const conv = social?.conversations ? Object.entries(social.conversations)[0] : null;
     if (conv) {
       const [key, st] = conv;
@@ -75,7 +76,7 @@ if (fs.existsSync(consoleTokenFile) && fs.existsSync(socialV2File)) {
     console.log(`⚠️ 桥接端点检查跳过：${error?.message ?? error}`);
   }
 } else {
-  console.log('⚠️ 跳过桥接端点检查：缺少 state/console-token 或 state/social-v2.json');
+  console.log('⚠️ 跳过桥接端点检查：缺少 state/console-token 或会话状态');
 }
 
 console.log(`\n结果：${passed} 通过，${failed} 失败`);

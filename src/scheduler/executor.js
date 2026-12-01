@@ -8,11 +8,11 @@ export function createSchedulerExecutor(b) {
   let recoverySnapshot = null;
   const runtime = new Map();
   const modeTimers = createTimerRegistry(b);
-  const shadowEvents = [];
   const awaitingSnapshots = new Set(Object.values(b.state.sessions));
-  const schedulerEnabled = (key) => (b.cfg.architecture?.gateV2 === true && key.startsWith('group:')) || b.cfg.architecture?.schedulerV2?.[b.modeForKey(key)] === true || b.cfg.modes?.engine?.[b.modeForKey(key)] === true;
+  const backendIdFor = (key) => b.backendRuntime ? b.backendRuntime.backendIdFor(key) : 'dsh-web';
+  const requestedBackend = ({ payload }) => payload.backend === undefined ? 'dsh-web' : payload.backend;
   const allowed = (request) => {
-    if (!b.isSessionAllowedInCurrentMode(request.conv) || b.modeForKey(request.conv) !== request.mode) return false;
+    if (!b.isSessionAllowedInCurrentMode(request.conv) || b.modeForKey(request.conv) !== request.mode || backendIdFor(request.conv) !== requestedBackend(request)) return false;
     const reason = request.payload.wakeReason;
     if (!reason) return true;
     if (b.cfg.socialV2?.enabled === false || b.socialV2.paused) return false;
@@ -23,19 +23,23 @@ export function createSchedulerExecutor(b) {
   const turnEngine = createTurnEngine({
     now: b.now, setTimeout: b.setTimeout, clearTimeout: b.clearTimeout,
     leaseMs: b.TURN_BUSY_LEASE_MS,
-    maxConcurrent: b.cfg.architecture?.schedulerV2?.maxConcurrent ?? 4,
-    ready: () => b.dshReady,
+    maxConcurrent: b.cfg.scheduler?.maxConcurrent ?? 4,
+    ready: (request) => requestedBackend(request) !== 'dsh-web' || b.dshReady,
     allowed,
+    rateHistory: (request, times) => request.payload.wakeReason ? b.getSocialV2State(request.conv).wakeTimes ?? times : times,
     available: (request) => {
+      if (requestedBackend(request) !== 'dsh-web') return true;
       const sessionId = b.state.sessions[request.conv];
+      if (b.promptQueues?.get(request.conv)?.running) return false;
       return !sessionId || (!awaitingSnapshots.has(sessionId) && (!b.collectors.has(sessionId) || !sessionBusy(sessionId)));
     },
     externalRunning: () => [...b.collectors.keys()].filter((sessionId) => {
       const key = b.reverse.get(sessionId);
-      return key && schedulerEnabled(key) && turnEngine.activeLease(key)?.sessionId !== sessionId && sessionBusy(sessionId);
+      return key && turnEngine.activeLease(key)?.sessionId !== sessionId && sessionBusy(sessionId);
     }).length,
     emit: (event) => {
       if (event.code === 'lease-expired') {
+        b.backendRuntime?.abort(event.conv, event.turnId);
         b.pendingWakeKeys.delete(event.conv);
         b.disarmPendingWakeLease(event.conv);
       }
@@ -43,23 +47,13 @@ export function createSchedulerExecutor(b) {
     },
     execute: async (request) => {
       const opts = { ...request.payload.opts, schedulerTurnId: request.turnId };
-      if (!b.dshReady) return { retry: true };
+      if (requestedBackend(request) === null) return { ok: true, skipped: true };
+      if (requestedBackend(request) === 'dsh-web' && !b.dshReady) return { retry: true };
       if (request.payload.wakeReason) return b.executeWakePromptV2(request.conv, request.payload.wakeReason, opts);
       return b.deliverPromptNow(request.conv, request.payload.promptText, opts);
     },
   });
   // 影子引擎独立持有队列/租约；从不调用执行器或发送。
-  const shadowEngine = createTurnEngine({
-    setTimeout: b.setTimeout, clearTimeout: b.clearTimeout,
-    allowed,
-    ready: () => b.dshReady,
-    execute: async () => ({ ok: true }),
-    emit: (event) => {
-      shadowEvents.push(event);
-      if (shadowEvents.length > 1000) shadowEvents.shift();
-      b.log(`[scheduler:shadow] ${event.type} ${event.conv} turn=${event.turnId}`);
-    },
-  });
   function requestFor(key, promptText, opts, wakeReason, windowMs = 0) {
     const timer = wakeReason && isTimerReason(wakeReason);
     const st = wakeReason ? b.getSocialV2State(key) : null;
@@ -70,19 +64,19 @@ export function createSchedulerExecutor(b) {
     if (decision && ['immediate', 'manual'].includes(decision.strategy)) windowMs = 0;
     return { conv: key, mode: b.modeForKey(key), trigger: { kind, seq,
       strategy: decision?.strategy ?? (kind === 'manual' ? 'manual' : windowMs ? 'batched' : timer ? 'timer' : 'immediate'), reason: decision?.reason ?? wakeReason ?? 'prompt' },
-      payload: { promptText, opts, wakeReason, sourceQqs: opts?.sourceQqs ?? (st?.unread ?? []).map(message => message.userId).filter(Boolean) }, priority: Math.max(decision?.priority ?? 0, wakePriority(wakeReason)), windowMs,
+      payload: { backend: backendIdFor(key), promptText, opts, wakeReason, sourceQqs: opts?.sourceQqs ?? (st?.unread ?? []).map(message => message.userId).filter(Boolean) }, priority: Math.max(decision?.priority ?? 0, wakePriority(wakeReason)), windowMs,
       batchKey: windowMs ? 'messages' : null,
       rate: { perMinute: Number(b.cfg.socialV2?.wake?.maxWakePerMinute) || 0, perHour: Number(b.cfg.socialV2?.wake?.maxWakePerHour) || 0 },
     };
   }
   function submit(request) {
+    if (!request.mode) return Promise.resolve({ ok: true, skipped: true });
     const result = turnEngine.schedule(request);
     // 忙/离线保持原有调用约定：立即告知排队，不让入站事件等待整个回合。
-    if (result.status === 'stashed') return Promise.resolve({ ok: true, queued: true, turnId: result.turnId });
+    if (result.status === 'stashed' || result.status === 'merged') return Promise.resolve({ ok: true, queued: true, turnId: result.turnId });
     return result.completion;
   }
   function schedulerSetTimer(key, slot, run, delay) {
-    if (!schedulerEnabled(key) && b.cfg.modes?.engine?.[b.modeForKey(key)] !== true) return b.setTimeout(run, delay);
     return modeTimers.at(`${key}:${slot}`, Date.now() + delay, run);
   }
   function clearSchedulerTimer(timer) {
@@ -105,22 +99,13 @@ export function createSchedulerExecutor(b) {
   }
   function schedulePrompt(key, promptText, opts = {}) { return submit(requestFor(key, promptText, opts)); }
   function scheduleWakeTurn(key, reason, windowMs = 0, decision = null) { return submit(requestFor(key, '', { scheduleDecision: decision }, reason, windowMs)); }
-  function observeScheduledPrompt(key, promptText, opts = {}) {
-    if (!b.cfg.architecture?.schedulerV2?.shadow || schedulerEnabled(key)) return;
-    if (opts.wakeReason && shadowEngine.stats(key).state !== 'idle') return;
-    shadowEngine.schedule(requestFor(key, promptText, opts, opts.wakeReason));
-  }
-  function observeWakeCandidate(key, reason, windowMs, decision = null) {
-    if (!b.cfg.architecture?.schedulerV2?.shadow || schedulerEnabled(key)) return;
-    shadowEngine.schedule(requestFor(key, '', { scheduleDecision: decision }, reason, windowMs));
-  }
-  function replayScheduledTurns() { void turnEngine.replay(); void shadowEngine.replay(); }
-  function schedulerRuntime(key, legacy) {
-    if (b.cfg.architecture?.schedulerV2?.reserved2 !== true && b.cfg.modes?.engine?.reserved2 !== true) return legacy;
+  function replayScheduledTurns() { void turnEngine.replay(); }
+  function schedulerRuntime(key) {
     if (!runtime.has(key)) runtime.set(key, {});
     return runtime.get(key);
   }
   function cancelScheduledTurns(key, reason) {
+    b.backendRuntime?.abort(key);
     modeTimers.clear(`${key}:`);
     for (const sessionId of [...awaitingSnapshots]) {
       if (b.reverse.get(sessionId) === key || b.state.sessions?.[key] === sessionId) {
@@ -129,24 +114,18 @@ export function createSchedulerExecutor(b) {
       }
     }
     turnEngine.cancel(key, { reason });
-    shadowEngine.cancel(key, { reason });
   }
   function cancelAllScheduledTurns(reason) {
     modeTimers.clear();
     awaitingSnapshots.clear();
-    for (const key of new Set([...Object.keys(turnEngine.stats()), ...Object.keys(shadowEngine.stats())])) cancelScheduledTurns(key, reason);
+    for (const key of Object.keys(turnEngine.stats())) cancelScheduledTurns(key, reason);
   }
   function scheduledTurnEvent(key, sessionId, event) {
-    if (event.type === 'turn/start') bindShadowTurn(key, sessionId);
-    turnEngine.event(key, sessionId, event); shadowEngine.event(key, sessionId, event); }
+    turnEngine.event(key, sessionId, event);
+  }
   function settleScheduledTurn(key, sessionId, turn, outcome = 'completed') {
     turnEngine.settle(key, sessionId, turn, outcome);
-    shadowEngine.settle(key, sessionId, turn, outcome);
     void turnEngine.replay();
-  }
-  function bindShadowTurn(key, sessionId) {
-    const lease = shadowEngine.activeLease(key);
-    if (lease) shadowEngine.bind(key, lease.turnId, sessionId);
   }
   function failScheduledTurn(key, sessionId, code, turnId) {
     const lease = turnEngine.activeLease(key);
@@ -162,6 +141,7 @@ export function createSchedulerExecutor(b) {
   }
   function suspendScheduledTurns() {
     recoverySnapshot = turnEngine.snapshot();
+    recoverySnapshot.conversations = recoverySnapshot.conversations.filter(({ conv }) => backendIdFor(conv) === 'dsh-web');
     for (const sessionId of Object.values(b.state.sessions)) awaitSnapshot(sessionId);
   }
   function prepareScheduledSnapshot(sessionId, records) {
@@ -227,6 +207,6 @@ export function createSchedulerExecutor(b) {
       return lease ? [{ key, ...lease }] : [];
     }) };
   }
-  return { schedulerDiagnostics, schedulerSetTimer, clearSchedulerTimer, scheduleDelayedPrompt, cancelDelayedSocialReplies, cancelAllDelayedSocialReplies, turnEngine, schedulerEnabled, schedulerRuntime, schedulePrompt, scheduleWakeTurn, observeScheduledPrompt, observeWakeCandidate, replayScheduledTurns, bindShadowTurn, shadowEvents,
+  return { schedulerDiagnostics, schedulerSetTimer, clearSchedulerTimer, scheduleDelayedPrompt, cancelDelayedSocialReplies, cancelAllDelayedSocialReplies, turnEngine, schedulerRuntime, schedulePrompt, scheduleWakeTurn, replayScheduledTurns,
     failScheduledTurn, suspendScheduledTurns, cancelScheduledTurns, cancelAllScheduledTurns, scheduledTurnEvent, settleScheduledTurn, prepareScheduledSnapshot, reconcileScheduledSnapshot };
 }

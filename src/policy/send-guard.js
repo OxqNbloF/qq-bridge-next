@@ -4,7 +4,7 @@ import { SENSITIVE_RE } from '../sensitive.js';
 const validQq = qq => /^[1-9]\d{0,15}$/.test(String(qq ?? ''));
 
 export function toolSources(b, key) {
-  const st = b.socialV2?.conversations.get(key);
+  const st = b.socialV2?.conversations?.get(key);
   const selfQq = validQq(b.selfUserId) ? String(b.selfUserId) : '';
   const actors = new Set();
   let incomplete = !!st?.modelSourcesIncomplete;
@@ -44,7 +44,7 @@ export function createSendGuard(b) {
 
   // 排队期间权限可能变了，所以每条消息发送前再查一次
   function captureSendGuard(key, { ai = false, explicitAllow = false } = {}) {
-    const originalSources = ai && b.cfg.architecture?.gateV2 ? toolSources(b, key) : undefined;
+    const originalSources = ai ? toolSources(b, key) : undefined;
     const policy = b.sessionPolicy(key);
     const epoch = b.conversationEpoch?.(key);
     const sessionId = b.state.sessions[key];
@@ -62,7 +62,7 @@ export function createSendGuard(b) {
           && !b.modeAllowed(key, kind, Number(rawId), b.cfg, b.currentMode, { listed: true })) {
         throw new Error('发送已取消：目标已不在白名单');
       }
-      if (ai && b.cfg.architecture?.gateV2) {
+      if (ai) {
         if (kind === 'private') {
           const decision = b.gateDecide({ kind, id: Number(rawId), qq: rawId });
           if (!decision.allowed || !decision.flags.respond) throw new Error(`发送已取消：成员策略不允许回应（${decision.allowed ? 'respond=false' : decision.reason}）`);

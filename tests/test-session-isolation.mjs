@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { bridgeHarness } from './audit-bridge-harness.mjs';
+import { bridgeWithModelHistory as bridgeHarness } from './audit-bridge-harness.mjs';
 
 let failures = 0;
 // 跑一个测试用例，失败就记下来
@@ -239,7 +239,7 @@ await test('出站积压与断线：积压超上限丢最旧回合发送；断�
   } finally { await h.close(); }
 });
 
-await test('卡死兜底：turnStallMs=0 关闭；closed-agent 不启用', async () => {
+await test('卡死兜底：turnStallMs=0 关闭；closed-agent 启用时回收卡死回合', async () => {
   const off = await bridgeHarness({ config: { allow, turnStallMs: 0 } });
   try {
     attach(off);
@@ -254,13 +254,13 @@ await test('卡死兜底：turnStallMs=0 关闭；closed-agent 不启用', async
     h.reverse.set('session-owner', 'private:123');
     h.trackTurnEvent('session-owner', { type: 'turn/start', data: { turn: 'O1' } });
     h.v2TurnStartAt.set('session-owner', Date.now());
-    assert.deepEqual(h.checkStalledTurns(Date.now() + 3600_000), []);
-    assert.equal(h.collectors.has('session-owner'), true);
+    assert.deepEqual(h.checkStalledTurns(Date.now() + 3600_000), ['session-owner']);
+    assert.equal(h.collectors.has('session-owner'), false);
   } finally { await h.close(); }
 });
 
 // B3) 写盘合批：消息热路径不再每条都整份写盘，换名写一次
-const socialFile = (h) => path.join(h.temp, 'state', 'social-v2.json');
+const socialFile = (h) => path.join(h.temp, 'state', 'windows.json');
 // 取文件的编号，用来看有没有重写
 const inode = (file) => { try { return fs.statSync(file).ino; } catch { return 0; } };
 

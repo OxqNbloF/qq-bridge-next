@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { bridgeHarness } from './audit-bridge-harness.mjs';
+import { bridgeWithModelHistory as bridgeHarness } from './audit-bridge-harness.mjs';
 import http from 'node:http';
 
 let failures = 0;
@@ -142,6 +142,7 @@ await test('malformed HTTP request targets return 400 without hanging', async (h
     },
   } });
   try {
+    h.setMode('reserved2');
     await h.sendStickerV2('group:456', 'fixture-sticker');
     assert.equal(body.message.find((part) => part.type === 'image').data.file, 'base64://' + image.toString('base64'));
     console.log('PASS sticker sending gives OneBot validated bytes, never a URL to refetch');
@@ -158,6 +159,7 @@ await test('malformed HTTP request targets return 400 without hanging', async (h
   // 才能测打开之后的各道闸门，关闭的行为下面单测
   const voiceOn = { socialV2: { tools: { sendVoice: true }, voice: { enabled: true } } };
   const h = await bridgeHarness({ config: voiceOn });
+  h.setMode('reserved2');
   try {
     // 语音库样例放在临时配置的根目录下
     const audioDir = path.join(h.temp, 'audio');
@@ -197,6 +199,7 @@ await test('malformed HTTP request targets return 400 without hanging', async (h
 
     // 5) 落地检查：默认回读确认这条消息真的带语音段
     const h2 = await bridgeHarness({ config: voiceOn });
+  h2.setMode('reserved2');
     try {
       const dir2 = path.join(h2.temp, 'audio');
       fs.mkdirSync(dir2, { recursive: true });
@@ -211,6 +214,7 @@ await test('malformed HTTP request targets return 400 without hanging', async (h
       assert.equal(sent2.readback, null, '默认不索取转写（自己发的语音没有转写）');
       // 关掉检查时不回读
       const h2b = await bridgeHarness({ config: voiceOn });
+  h2b.setMode('reserved2');
       try {
         const dir2b = path.join(h2b.temp, 'audio');
         fs.mkdirSync(dir2b, { recursive: true });
@@ -232,6 +236,7 @@ await test('malformed HTTP request targets return 400 without hanging', async (h
 
     // 7) 限流：语音额度单独算，超限就拒
     const h3 = await bridgeHarness({ config: { socialV2: { tools: { sendVoice: true }, voice: { enabled: true, maxPerMinute: 1, maxPerHour: 2 } } } });
+  h3.setMode('reserved2');
     try {
       const dir3 = path.join(h3.temp, 'audio');
       fs.mkdirSync(dir3, { recursive: true });
@@ -244,6 +249,7 @@ await test('malformed HTTP request targets return 400 without hanging', async (h
       );
       // 额度只在发出后才记账，参数错误不该吃配额
       const h4 = await bridgeHarness({ config: { socialV2: { tools: { sendVoice: true }, voice: { enabled: true, maxPerMinute: 1, maxPerHour: 2 } } } });
+  h4.setMode('reserved2');
       try {
         const dir4 = path.join(h4.temp, 'audio');
         fs.mkdirSync(dir4, { recursive: true });
@@ -257,12 +263,14 @@ await test('malformed HTTP request targets return 400 without hanging', async (h
 
     // 8) 总开关关闭时，AI 通道彻底拒绝
     const h5 = await bridgeHarness({ config: { socialV2: { voice: { enabled: false } } } });
+  h5.setMode('reserved2');
     try {
       await assert.rejects(() => h5.sendVoiceForV2('group:456', 'a.mp3'), /已关闭/, 'voice.enabled=false 时 AI 通道拒绝发送');
     } finally { await h5.close(); }
 
     // 9) 手动通道不受这个开关影响，否则连试发都做不了
     const h6 = await bridgeHarness({ config: { socialV2: { voice: { enabled: false } } } });
+  h6.setMode('reserved2');
     try {
       const dir6 = path.join(h6.temp, 'audio');
       fs.mkdirSync(dir6, { recursive: true });
@@ -273,6 +281,7 @@ await test('malformed HTTP request targets return 400 without hanging', async (h
 
     // 10) 音量倍数会传给音频处理，并原样回报
     const h7 = await bridgeHarness({ config: voiceOn });
+  h7.setMode('reserved2');
     try {
       const dir7 = path.join(h7.temp, 'audio');
       fs.mkdirSync(dir7, { recursive: true });
@@ -314,6 +323,7 @@ await test('malformed HTTP request targets return 400 without hanging', async (h
   const fs = await import('node:fs');
   const path = await import('node:path');
   const h = await bridgeHarness({ config: { socialV2: { tools: { sendVoice: true }, voice: { enabled: true, allowAbsolutePath: true, maxPerMinute: 50, maxPerHour: 50 } } } });
+  h.setMode('reserved2');
   try {
     const libraryDir = path.join(h.temp, 'audio');
     const outsideDir = path.join(h.temp, 'outside');

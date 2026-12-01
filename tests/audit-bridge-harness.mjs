@@ -50,6 +50,7 @@ import * as dshDeliver from '../src/dsh/deliver.js';
 import { createModeMemory } from '../src/conversations/mode-memory.js';
 import { createModeDispatch } from '../src/conversations/mode-dispatch.js';
 import { createSchedulerExecutor } from '../src/scheduler/executor.js';
+import { createBackendRuntime } from '../src/backends/runtime.js';
 import * as dshEvents from '../src/dsh/events.js';
 import * as routeNext from '../src/infra/http/route-next.js';
 import * as httpServer from '../src/infra/http/server.js';
@@ -250,7 +251,7 @@ export async function bridgeHarness({ config = {}, savedState, files = {}, globa
       return { status: 'ok', retcode: 0, data: [{ emoji_id: 'fixture-sticker', url: 'https://public.invalid/sticker' }] };
     }
   }
-  let source = fs.readFileSync(path.join(root, 'src/app.js'), 'utf8');
+  let source = fs.readFileSync(path.join(root, 'src/main.js'), 'utf8');
   // 去掉顶层 import，VM 里由外面传进来这些名字
   // 必须按行处理：这些 import 有多行写法
   // 单行正则会停在第一个分号，误删正常代码
@@ -291,9 +292,9 @@ export async function bridgeHarness({ config = {}, savedState, files = {}, globa
     // 历史夹具调用保留测试侧适配；生产只暴露 acceptPipelineMessage。
     acceptPipelineMessage: app.acceptPipelineMessage,
     handleIncoming: (kind, id, event, cfg) => app.acceptPipelineMessage(kind, event, cfg, id),
-    sendToQQ, sendBurstToQQ: app.sendBurstToQQ, sendMessagesV2: app.sendMessagesV2, sendStickerV2: app.sendStickerV2, handleRecallNotice: app.handleRecallNotice, handlePokeNotice: app.handlePokeNotice, handlePendingAnswer: app.handlePendingAnswer, appendAlias: app.appendAlias, resolveIdentityMentions: app.resolveIdentityMentions, identitySnapshot: app.identitySnapshot, observeIdentity: app.observeIdentity, observeResolvedIdentity: app.observeResolvedIdentity, resolveIdentityAlias: app.resolveIdentityAlias, editIdentity: app.editIdentity, projectForModel: app.projectForModel, flushIdentity: app.flushIdentity, IDENTITY_FILE: app.IDENTITY_FILE, pending, startConsoleServer: app.startConsoleServer, cfg, state, api, promptQueues, forwardMediaRefs, rememberForwardMedia, forwardMediaKey, setStickerEntries, getStickerEntries,
+    sendToQQ, sendBurstToQQ: app.sendBurstToQQ, sendMessagesV2: app.sendMessagesV2, sendStickerV2: app.sendStickerV2, handleRecallNotice: app.handleRecallNotice, handlePokeNotice: app.handlePokeNotice, handlePendingAnswer: app.handlePendingAnswer, appendAlias: app.appendAlias, resolveIdentityMentions: app.resolveIdentityMentions, identitySnapshot: app.identitySnapshot, observeIdentity: app.observeIdentity, observeResolvedIdentity: app.observeResolvedIdentity, resolveIdentityAlias: app.resolveIdentityAlias, editIdentity: app.editIdentity, projectForModel: app.projectForModel, flushIdentity: app.flushIdentity, IDENTITY_FILE: app.IDENTITY_FILE, pending, startConsoleServer: app.startConsoleServer, invokeCapability: app.invokeCapability, backendRuntime: app.backendRuntime, cfg, state, api, promptQueues, forwardMediaRefs, rememberForwardMedia, forwardMediaKey, setStickerEntries, getStickerEntries,
     getSocialV2State: app.getSocialV2State, appendSocialV2Message: app.appendSocialV2Message, recordSentMessagesV2: app.recordSentMessagesV2, compressConversation: app.compressConversation, memoryTick: app.memoryTick, getMemoryContext: app.getMemoryContext, forgetConversationMemory: app.forgetConversationMemory, memoryPool, compressCursor: app.compressCursor, memoryIndex: app.memoryIndex, flushSocialV2State: app.flushSocialV2State, saveSocialV2State: app.saveSocialV2State,
-    ctx, messageArchive, scheduleSocialReply: app.scheduleSocialReply, cancelSocialTimers: app.cancelSocialTimers, clearSocialV2Timers: app.clearSocialV2Timers, schedulerRuntime: app.schedulerRuntime, turnEngine: app.turnEngine, schedulerEnabled: app.schedulerEnabled, shadowEvents: app.shadowEvents, scheduledTurnEvent: app.scheduledTurnEvent, settleScheduledTurn: app.settleScheduledTurn, scheduleWakeV2: app.scheduleWakeV2,
+    ctx, messageArchive, scheduleSocialReply: app.scheduleSocialReply, cancelSocialTimers: app.cancelSocialTimers, clearSocialV2Timers: app.clearSocialV2Timers, schedulerRuntime: app.schedulerRuntime, turnEngine: app.turnEngine, scheduledTurnEvent: app.scheduledTurnEvent, settleScheduledTurn: app.settleScheduledTurn, scheduleWakeV2: app.scheduleWakeV2,
     buildWakePromptV2: app.buildWakePromptV2, buildWakeSnapshotV2: app.buildWakeSnapshotV2, sendWakePromptV2: app.sendWakePromptV2, socialV2,
     syncStickerLibrary: app.syncStickerLibrary, listStickersForV2: app.listStickersForV2, getStickerImageData: app.getStickerImageData,
     refreshMode: app.refreshMode, sessionEvents, pumpMux, dispatchStats: app.dispatchStats, dispatchSessionTask: app.dispatchSessionTask, checkStalledTurns: app.checkStalledTurns, pendingWakeKeys: app.pendingWakeKeys, modeAllowed: app.modeAllowed, loadMemberPolicy: app.loadMemberPolicy, MEMBER_POLICY_FILE: app.MEMBER_POLICY_FILE, trackTurnEvent, replayPendingWakeReasonsV2: app.replayPendingWakeReasonsV2,
@@ -359,7 +360,7 @@ export async function bridgeHarness({ config = {}, savedState, files = {}, globa
     ...inboundNormalize, ...inboundMedia, ...inboundContext, ...inboundForward, ...inboundRecall, ...inboundPoke, ...inboundFilter,
     ...pipelineAccept, ...pipelineEnvelope, ...pipelineDeduper,
     ...conversationsPolicy, ...conversationsPending, ...conversationsOutbox, ...conversationsTurns,
-    ...dshModel, ...dshWatch, ...dshSession, ...dshDeliver, ...dshEvents, createSchedulerExecutor, createModeDispatch, createModeMemory,
+    ...dshModel, ...dshWatch, ...dshSession, ...dshDeliver, ...dshEvents, createSchedulerExecutor, createBackendRuntime, createModeDispatch, createModeMemory,
     // 控制台路由分组，必须和模块用同一个 Symbol
     ...routeNext, ...httpServer, ...httpAuthConsole, ...httpAuthAgent, ...consoleServer, ...consoleToken, ...consoleActivity, ...toolGate,
     // 人格卡和仿真预设的提示词
@@ -415,7 +416,16 @@ export async function bridgeHarness({ config = {}, savedState, files = {}, globa
   bridge.setPresets(['standard', 'qq-chat', 'qq-chat-v2']);
   bridge.setReady(true);
   return { ...bridge, calls, temp, async close() {
+    await bridge.backendRuntime?.stop();
     for (const timer of timers) clearTimeout(timer);
     fs.rmSync(temp, { recursive: true, force: true });
   } };
+}
+
+export async function bridgeWithModelHistory(options) {
+  const h = await bridgeHarness(options);
+  for (const id of h.cfg.allow.groups) {
+    h.getSocialV2State(`group:${id}`).modelSourceQqs = ['999'];
+  }
+  return h;
 }

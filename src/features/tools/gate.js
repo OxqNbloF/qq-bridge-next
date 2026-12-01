@@ -1,4 +1,5 @@
-import { TOOL_ROUTES, assertToolMemberAllowed } from '../../gate/tool.js';
+import { assertToolMemberAllowed } from '../../gate/tool.js';
+import { TOOL_ROUTES } from './gateway.js';
 
 // 二代工具开关的调用期判定：开关为 false 的工具调用时 403
 

@@ -7,10 +7,11 @@ import { createSendGuard } from '../src/policy/send-guard.js';
 import { createMemberPolicyStore } from '../src/store/member-policy.js';
 import { createDshDeliver } from '../src/dsh/deliver.js';
 import { evaluateTrigger } from '../src/scheduler/trigger.js';
-import { bridgeHarness as createBridgeHarness } from './audit-bridge-harness.mjs';
+import { bridgeHarness as createBridgeHarness, bridgeWithModelHistory as createBridgeWithHistory } from './audit-bridge-harness.mjs';
 
 // 排队/恢复测试不测试限频；限频另有独立用例，显式关闭以隔离该变量。
-const bridgeHarness = (options = {}) => createBridgeHarness({ ...options, config: { ...options.config, socialV2: { ...options.config?.socialV2, wake: { maxWakePerMinute: 0, maxWakePerHour: 0, ...options.config?.socialV2?.wake } } } });
+const bridgeWithModelHistory = options => bridgeHarness(options, createBridgeWithHistory);
+const bridgeHarness = (options = {}, create = createBridgeHarness) => create({ ...options, config: { ...options.config, socialV2: { ...options.config?.socialV2, wake: { maxWakePerMinute: 0, maxWakePerHour: 0, ...options.config?.socialV2?.wake } } } });
 
 const tick = async () => { for (let i = 0; i < 12; i++) await Promise.resolve(); };
 function clock() {
@@ -464,7 +465,7 @@ for (const mode of ['chat', 'closed-agent', 'reserved', 'reserved2']) {
       h.settleScheduledTurn(key, sid, 't1');
       await new Promise((done) => setTimeout(done, 20));
       assert.equal(h.calls.prompts.length, 2);
-      assert.equal(h.cfg.architecture.schedulerV2.shadow, false);
+      assert.equal(h.cfg.architecture?.schedulerV2, undefined);
     } finally { await h.close(); }
   });
 }
@@ -475,8 +476,7 @@ test('影子调度不增加真实投递，V2 定时器状态不进入业务存�
     h.setMode('chat');
     await h.deliverPrompt('group:456', 'one');
     assert.equal(h.calls.prompts.length, 1);
-    assert.ok(h.shadowEvents.some((event) => event.type === 'turn:start'));
-    h.cfg.architecture.schedulerV2.reserved2 = true;
+    assert.equal(h.turnEngine.stats('group:456').state, 'running');
     h.setMode('reserved2');
     const st = h.getSocialV2State('group:789');
     assert.equal(Object.hasOwn(st, 'sleepTimer'), false);
@@ -505,7 +505,7 @@ test('二代真实唤醒走引擎，忙期定时请求在清空未读后仍会�
 });
 
 test('真实事件泵等发送收尾后才开始下一回合，重复 end 不重复发送', async () => {
-  const h = await bridgeHarness({ config: { architecture: { schedulerV2: { chat: true } }, sendDelayMs: 0 } });
+  const h = await bridgeWithModelHistory({ config: { architecture: { schedulerV2: { chat: true } }, sendDelayMs: 0 } });
   let release;
   try {
     h.setMode('chat');
@@ -539,7 +539,7 @@ test('真实事件泵等发送收尾后才开始下一回合，重复 end 不重
 });
 
 test('真实重连快照重复两次只补发一次，已交付 prompt 不重新提交', async () => {
-  const h = await bridgeHarness({ config: { architecture: { schedulerV2: { chat: true } }, sendDelayMs: 0 } });
+  const h = await bridgeWithModelHistory({ config: { architecture: { schedulerV2: { chat: true } }, sendDelayMs: 0 } });
   try {
     h.setMode('chat');
     await h.deliverPrompt('group:456', 'first');
@@ -563,7 +563,7 @@ test('真实重连快照重复两次只补发一次，已交付 prompt 不重新
 
 for (const lostCall of [false, true]) test(`真实断线原地恢复保留 collector/工具与 completion，重复快照后只补未交付请求（call 丢失=${lostCall}）`, async () => {
   const { createAsyncHelpers } = await import('../src/infra/async.js');
-  const h = await bridgeHarness({ config: { architecture: { schedulerV2: { chat: true, maxConcurrent: 1 } }, sendDelayMs: 0 },
+  const h = await bridgeWithModelHistory({ config: { architecture: { schedulerV2: { chat: true, maxConcurrent: 1 } }, sendDelayMs: 0 },
     globals: { createAsyncHelpers: options => ({ ...createAsyncHelpers(options), sleep: async () => {} }) } });
   try {
     h.setMode('chat');
@@ -616,7 +616,7 @@ for (const lostCall of [false, true]) test(`真实断线原地恢复保留 colle
 });
 
 test('在途快照补齐断线文本但不替换 collector，完成快照清除旧占位后放行', async () => {
-  const h = await bridgeHarness({ config: { architecture: { schedulerV2: { chat: true } }, sendDelayMs: 0 } });
+  const h = await bridgeWithModelHistory({ config: { architecture: { schedulerV2: { chat: true } }, sendDelayMs: 0 } });
   try {
     h.setMode('chat');
     await h.deliverPrompt('group:456', 'first');
@@ -648,7 +648,7 @@ test('在途快照补齐断线文本但不替换 collector，完成快照清除�
 });
 
 test('静默在途摘要完成快照只结算不外发，重连不丢失静默名额', async () => {
-  const h = await bridgeHarness({ config: { architecture: { schedulerV2: { chat: true } }, sendDelayMs: 0 } });
+  const h = await bridgeWithModelHistory({ config: { architecture: { schedulerV2: { chat: true } }, sendDelayMs: 0 } });
   try {
     h.setMode('chat');
     await h.deliverPrompt('group:456', 'private summary', { silent: true });
@@ -666,7 +666,7 @@ test('静默在途摘要完成快照只结算不外发，重连不丢失静默�
 
 test('真实重连 start 丢失且 prompt ACK 在途，新消息与重复快照交错不悬挂 completion', async () => {
   const { createAsyncHelpers } = await import('../src/infra/async.js');
-  const h = await bridgeHarness({ config: { architecture: { schedulerV2: { chat: true, maxConcurrent: 1 } }, sendDelayMs: 0 },
+  const h = await bridgeWithModelHistory({ config: { architecture: { schedulerV2: { chat: true, maxConcurrent: 1 } }, sendDelayMs: 0 },
     globals: { createAsyncHelpers: options => ({ ...createAsyncHelpers(options), sleep: async () => {} }) } });
   let release;
   try {
@@ -726,7 +726,7 @@ test('替换具名定时器后，取消旧句柄不会取消新定时器', async
 });
 
 test('一代延迟回复由引擎计时，可取消且不写旧 pendingTimers', async () => {
-  const h = await bridgeHarness({ config: { architecture: { schedulerV2: { reserved: true } } } });
+  const h = await bridgeWithModelHistory({ config: { architecture: { schedulerV2: { reserved: true } } } });
   try {
     h.setMode('reserved');
     h.scheduleSocialReply('group:456', 'cancelled', 30, 30, 'fixture');
@@ -743,7 +743,7 @@ test('一代延迟回复由引擎计时，可取消且不写旧 pendingTimers', 
 });
 
 test('二代有限睡眠归统一 timer，清理后不会留下到期唤醒', async () => {
-  const h = await bridgeHarness({ config: { architecture: { schedulerV2: { reserved2: true } } } });
+  const h = await bridgeWithModelHistory({ config: { architecture: { schedulerV2: { reserved2: true } } } });
   try {
     h.setMode('reserved2');
     const st = h.getSocialV2State('group:456');
@@ -761,7 +761,7 @@ test('二代有限睡眠归统一 timer，清理后不会留下到期唤醒', as
 });
 
 test('排队的静默摘要不会提前占用上一正常回合的静默标记', async () => {
-  const h = await bridgeHarness({ config: { architecture: { schedulerV2: { reserved: true } } } });
+  const h = await bridgeWithModelHistory({ config: { architecture: { schedulerV2: { reserved: true } } } });
   try {
     h.setMode('reserved');
     await h.deliverPrompt('group:456', 'normal');
@@ -778,7 +778,7 @@ test('排队的静默摘要不会提前占用上一正常回合的静默标记',
 });
 
 test('普通唤醒在离线排队后变为已读则跳过，定向唤醒保留', async () => {
-  const h = await bridgeHarness({ config: { architecture: { schedulerV2: { reserved2: true } } } });
+  const h = await bridgeWithModelHistory({ config: { architecture: { schedulerV2: { reserved2: true } } } });
   try {
     h.setMode('reserved2');
     h.appendSocialV2Message('group:456', 'peer', 'hi', 'hi', false, false, 'incoming-1');
@@ -808,7 +808,7 @@ test('错误或中断回合按实际 outcome 释放，不上报正常完成', as
 });
 
 test('已接纳但 start 帧丢失：完成快照补发一次并继续排队请求', async () => {
-  const h = await bridgeHarness({ config: { architecture: { schedulerV2: { chat: true } }, sendDelayMs: 0 } });
+  const h = await bridgeWithModelHistory({ config: { architecture: { schedulerV2: { chat: true } }, sendDelayMs: 0 } });
   try {
     h.setMode('chat');
     await h.deliverPrompt('group:456', 'first');
@@ -829,7 +829,7 @@ test('已接纳但 start 帧丢失：完成快照补发一次并继续排队请�
 });
 
 test('离开二代模式后仍清理原 runtime，返回时能重新安排定时器', async () => {
-  const h = await bridgeHarness({ config: { architecture: { schedulerV2: { reserved2: true } } } });
+  const h = await bridgeWithModelHistory({ config: { architecture: { schedulerV2: { reserved2: true } } } });
   try {
     h.setMode('reserved2');
     const st = h.getSocialV2State('group:456');
@@ -851,7 +851,7 @@ test('离开二代模式后仍清理原 runtime，返回时能重新安排定时
 
 for (const mode of ['chat', 'closed-agent', 'reserved', 'reserved2']) {
   test(`新引擎 ${mode} 在 start 帧缺失时仍可恢复卡死并释放租约`, async () => {
-    const h = await bridgeHarness({ config: { architecture: { schedulerV2: { [mode]: true } }, turnStallMs: 10 } });
+    const h = await bridgeWithModelHistory({ config: { architecture: { schedulerV2: { [mode]: true } }, turnStallMs: 10 } });
     try {
       h.setMode(mode);
       const key = mode === 'closed-agent' ? 'private:123' : 'group:456';
@@ -867,7 +867,7 @@ for (const mode of ['chat', 'closed-agent', 'reserved', 'reserved2']) {
 }
 
 test('重连恢复的在途 collector 也占用全局并发名额', async () => {
-  const h = await bridgeHarness({ config: { architecture: { schedulerV2: { chat: true, maxConcurrent: 1 } }, allow: { private: ['123'], groups: ['456', '789'] } } });
+  const h = await bridgeWithModelHistory({ config: { architecture: { schedulerV2: { chat: true, maxConcurrent: 1 } }, allow: { private: ['123'], groups: ['456', '789'] } } });
   try {
     h.setMode('chat');
     const sid = await h.ensureSession('group:456');
@@ -884,7 +884,7 @@ test('重连恢复的在途 collector 也占用全局并发名额', async () => 
 });
 
 test('出站积压丢弃已结束回合时仍释放 settling，不阻塞下一次投递', async () => {
-  const h = await bridgeHarness({ config: { modes: { engine: { chat: true } }, sendDelayMs: 0 } });
+  const h = await bridgeWithModelHistory({ config: { modes: { engine: { chat: true } }, sendDelayMs: 0 } });
   let release;
   try {
     h.setMode('chat');
@@ -913,7 +913,7 @@ test('出站积压丢弃已结束回合时仍释放 settling，不阻塞下一�
 
 test('模式未知时的完成快照在模式确定后解除等待，补发失败也不永久卡队列', async () => {
   const sid = 'qqb-g-456';
-  const h = await bridgeHarness({ config: { modes: { engine: { chat: true } }, sendDelayMs: 0 }, savedState: {
+  const h = await bridgeWithModelHistory({ config: { modes: { engine: { chat: true } }, sendDelayMs: 0 }, savedState: {
     sessions: { 'group:456': sid }, sessionPolicies: { 'group:456': JSON.stringify(['chat', 'qq-chat', null]) },
   } });
   try {
@@ -1104,7 +1104,7 @@ test('R-02：无 seq 的非 chunk 直播帧在重复投递与快照重合时不�
 
 test('R-03：执行器 available 与 externalRunning 联动工具豁免窗口，不提前并行启动第二回合', async () => {
   const { createSchedulerExecutor } = await import('../src/scheduler/executor.js');
-  const h = await bridgeHarness({ config: { modes: { engine: false } } });
+  const h = await bridgeWithModelHistory({ config: { modes: { engine: false } } });
   try {
     h.setMode('reserved2');
     const key = 'group:456';
@@ -1122,7 +1122,7 @@ test('R-03：执行器 available 与 externalRunning 联动工具豁免窗口，
 
     const runs = [];
     const exec = createSchedulerExecutor({
-      cfg: { modes: { engine: { reserved2: true } }, architecture: { schedulerV2: { maxConcurrent: 1 } } },
+      cfg: { scheduler: { maxConcurrent: 1 } },
       state: { sessions: { [key]: sid } },
       collectors: h.collectors,
       reverse: h.reverse,

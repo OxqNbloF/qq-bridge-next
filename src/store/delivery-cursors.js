@@ -3,6 +3,7 @@ import { mdToPlain } from '../md-to-plain.js';
 import { isSendToolName, isSilentMarker } from '../policy/audit.js';
 import { SENSITIVE_RE } from '../sensitive.js';
 import { readJsonSafe, atomicWriteJson } from '../store/fs-atomic.js';
+import { messagingScriptEnabled } from '../runtime/profile-resolver.js';
 
 // 创建「回复发到哪了」的记录器
 export function createDeliveryCursors(b) {
@@ -158,8 +159,8 @@ export function createDeliveryCursors(b) {
   async function replayCompletedTurns(sessionId, records) {
     const key = b.reverse.get(sessionId);
     const mode = key ? b.modeForKey(key) : b.currentMode;
-    if (mode !== 'chat' && mode !== 'closed-agent' && !(mode === 'reserved' && b.schedulerEnabled?.(key))) return;
-    if (!key || !b.isCurrentSession(key, sessionId)) return;
+    if (!key || !messagingScriptEnabled(b.cfg, key, mode)) return;
+    if (!b.isCurrentSession(key, sessionId)) return;
     const completed = completedTurnsFromRecords(records);
     if (completed.length === 0) return;
 

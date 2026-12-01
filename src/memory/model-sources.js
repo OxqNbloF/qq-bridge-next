@@ -30,7 +30,7 @@ export function rememberModelSources(b, key, messages = [], sourceQqs = []) {
   st.modelSourceQqs = next;
   st.modelSourcesDirty = true;
   const saved = b.saveSocialV2State?.();
-  if (saved === false && b.cfg.architecture?.gateV2) {
+  if (saved === false) {
     throw Object.assign(new Error('模型来源保存失败，拒绝暴露未跟踪上下文'), { statusCode: 503 });
   }
   if (saved !== false) st.modelSourcesDirty = false;

@@ -14,13 +14,35 @@ export function createSnowlumaWs(b) {
       try { await b.acceptPipelineMessage('group', event, b.cfg); } catch (error) { b.log('处理群消息出错:', error?.message ?? error); }
     });
     bot.onNotice('notify', async (event) => {
-      try { await b.handlePokeNotice(event); } catch (error) { b.log('处理拍一拍事件出错:', error?.message ?? error); }
+      try {
+        if (!b.scriptRunner) await b.handlePokeNotice(event);
+        else {
+          const groupId = event.group_id ?? event.groupId;
+          const peer = event.user_id ?? event.sender_id ?? event.sender?.user_id;
+          const key = groupId != null ? b.convKey('group', groupId) : peer != null ? b.convKey('private', peer) : null;
+          if (key) {
+            if (b.scriptRunner.enabled(key, 'interaction')) await b.scriptRunner.run('interaction', 'onPoke', key, event);
+            else if (b.scriptRunner.enabled(key, 'interaction', 'agent')) await b.handlePokeNotice(event);
+          }
+        }
+      } catch (error) { b.log('处理拍一拍事件出错:', error?.message ?? error); }
     });
     // 撤回是单独的事件类型，不在拍一拍里
     for (const noticeType of ['group_recall', 'friend_recall']) {
       try {
         bot.onNotice(noticeType, async (event) => {
-          try { b.handleRecallNotice({ ...event, notice_type: noticeType }); }
+          try {
+            const notice = { ...event, notice_type: noticeType };
+            if (b.scriptRunner) {
+              const groupId = event.group_id ?? event.groupId;
+              const key = groupId != null ? b.convKey('group', groupId) : b.convKey('private', event.user_id);
+              if (b.scriptRunner.enabled(key, 'interaction')) {
+                b.scriptRunner.run('interaction', 'onRecall', key, notice);
+                return;
+              }
+            }
+            b.handleRecallNotice(notice);
+          }
           catch (error) { b.log('处理撤回事件出错:', error?.message ?? error); }
         });
       } catch (error) {

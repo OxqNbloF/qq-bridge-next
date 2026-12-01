@@ -1,3 +1,4 @@
+import { resolveProfile, scriptWakeTrigger } from '../../runtime/profile-resolver.js';
 import { modelMessageVisible } from '../../gate/model-visibility.js';
 import { rememberModelSources } from '../../memory/model-sources.js';
 // 一代仿真社交状态机：idle/active/probe/exit 与指向性判定
@@ -7,7 +8,12 @@ import { truncateText } from '../../md-to-plain.js';
 export function createSocialStateMachineV1(b) {
   // 该会话是否启用一代社交
   function isSocialEnabled(key) {
-    return (key ? b.modeForKey(key) : b.currentMode) === 'reserved' && b.cfg.social?.enabled !== false;
+    const mode = key ? b.modeForKey(key) : b.currentMode;
+    const profile = resolveProfile(b.cfg, key, mode);
+    const trigger = scriptWakeTrigger(profile);
+    const state = profile.capabilities['wake-presence'];
+    const scripted = state === 'script' || state === 'hybrid';
+    return scripted && (trigger ? trigger === 'social-rules' : mode === 'reserved') && b.cfg.social?.enabled !== false;
   }
 
   // 取或新建会话的社交状态

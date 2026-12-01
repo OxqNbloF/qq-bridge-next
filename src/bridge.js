@@ -1,17 +1,21 @@
 // 桥接启动入口：处理系统信号、出错保底，然后启动 main()
-import { main, app, log, saveState, releaseLock } from './app.js';
+import { main, app, log, saveState, releaseLock } from './main.js';
 
-process.on('SIGINT', () => {
+process.on('SIGINT', async () => {
   log('退出中…');
   app.shutdownRequested = true; /* 在途补偿不再发起新回执，队列随状态落盘，重启后续补 */
+  app.scriptRunner?.stop?.();
+  await app.backendRuntime?.stop();
   app.flushSocialV2State?.(); /* 把还攒在手里、没存盘的消息先存下去 */
   app.flushIdentity?.();
   try { saveState(); } catch (error) { log('退出前保存状态失败:', error?.message ?? error); }
   releaseLock();
   process.exit(0);
 });
-process.on('SIGTERM', () => {
+process.on('SIGTERM', async () => {
   app.shutdownRequested = true;
+  app.scriptRunner?.stop?.();
+  await app.backendRuntime?.stop();
   app.flushSocialV2State?.();
   app.flushIdentity?.();
   try { saveState(); } catch (error) { log('退出前保存状态失败:', error?.message ?? error); }

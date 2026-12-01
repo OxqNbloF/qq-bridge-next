@@ -15,7 +15,7 @@ export function createMemoryAPI(b) {
   function append(key, category, content, extra = {}) {
     key = assertWritable(key, category);
     const st = b.getSocialV2State(key);
-    const sources = extra.sourceMessageIds ?? extra.source_msg_ids ?? st.recentMessages.filter(item => !b.cfg.architecture?.gateV2 || (!item.noContext && (item.isSelf || /^[1-9]\d{0,15}$/.test(String(item.userId))))).slice(-50).map(item => item.messageId).filter(Boolean);
+    const sources = extra.sourceMessageIds ?? extra.source_msg_ids ?? st.recentMessages.filter(item => (!item.noContext && (item.isSelf || /^[1-9]\d{0,15}$/.test(String(item.userId))))).slice(-50).map(item => item.messageId).filter(Boolean);
     assertMemoryWriteAllowed(b, key, { state: st, targetQq: category === 'alias' ? extra.target : undefined, sourceMessageIds: sources });
     extra = { ...extra, sourceMessageIds: [...new Set(sources.map(String))] };
     if (category === 'term') return b.terms.append(key, content, { ...extra, source: 'ai' });

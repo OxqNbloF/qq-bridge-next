@@ -53,7 +53,7 @@ export async function resolveMemberTarget(b, key, rawTarget, { fieldName = 'targ
   const isGroup = kind === 'group' && QQ_RE.test(convId ?? '');
   const isPrivate = kind === 'private' && QQ_RE.test(convId ?? '');
   const st = state ?? b?.socialV2?.conversations?.get?.(canonical) ?? null;
-  const visible = (qq) => !checkVisibility || !b?.cfg?.architecture?.gateV2 || !b?.gateDecide || modelMemberVisible(b, canonical, qq);
+  const visible = (qq) => !checkVisibility || !b?.gateDecide || modelMemberVisible(b, canonical, qq);
 
   const localCandidates = new Set();
   const localMessages = [...(st?.recentMessages ?? []), ...(st?.unread ?? [])];

@@ -6,7 +6,7 @@ import { spawnSync } from 'node:child_process';
 const root = fileURLToPath(new URL('..', import.meta.url));
 const tests = [
   'test-audit-bridge.mjs', 'test-audit-protocol.mjs', 'test-audit-protocol-helpers.mjs',
-  'test-audit-security.mjs', 'test-audit-security-mcp.mjs',
+  'test-audit-security.mjs', 'test-audit-security-mcp.mjs', 'test-mcp-safe.mjs',
   // 网络、DSH 探测、跨会话资料和发送队列的边界
   'test-audit-network-boundaries.mjs', 'test-audit-dsh-endpoints.mjs',
   'test-audit-runtime-boundaries.mjs', 'test-audit-session-boundaries.mjs',
@@ -86,7 +86,7 @@ const tests = [
   // 控制台路由分组：搬走的路由不能落到 404
   'test-console-route-groups.mjs',
   // HTTP 面鉴权行为矩阵（身份、运行状态、路径）
-  'test-http-auth-matrix.mjs',
+  'test-http-auth-matrix.mjs', 'test-capability-runtime.mjs', 'test-agent-backends.mjs',
   // 表情同步的 HTTP 退路回归（纯模拟数据）
   'test-sticker-http-fallback.mjs',
 ];
@@ -103,7 +103,6 @@ const environmentTests = {
   'test-dsh-v2-wait.mjs': '实时端到端：真建 qq-chat-v2 会话',
   'test-mcp-exec.mjs': '模拟 DSH MCP 客户端完整握手，依赖本机 SnowLuma/桥接配置',
   'test-mcp-host.mjs': 'stdio 拉起 host server 并真实查询网关',
-  'test-mcp-safe.mjs': '逐项调用 QQ 工具，依赖本机桥接配置',
   'test-mcp-servers-stdio.mjs': '读取本机 config.json/state（结果随本机模式漂移）；离线全集断言见 test-tool-surface-contract',
   'test-mcp-web-search.mjs': '打真实网络搜索/抓取',
   'test-onebot-connection.mjs': '一次性连接真 SnowLuma 网关',

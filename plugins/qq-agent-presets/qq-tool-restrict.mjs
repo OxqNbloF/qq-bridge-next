@@ -4,7 +4,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 // 唯一实现：注册时隐藏危险工具，调用时按白名单拦截。
 // 危险工具必须列进隐藏名单，否则拦不住。
-import { sessionBindingDenial } from './qq-self-key.mjs'
+import { trustedSelfKeyOf, SESSION_UNAVAILABLE } from './qq-self-key.mjs'
 
 export const name = 'qq-tool-restrict'
 
@@ -198,7 +198,7 @@ export function apply(ctx) {
     if (SAFE_EXACT.has(name)) return
     if (SAFE_PREFIXES.some((prefix) => name.startsWith(prefix))) {
       // 带 key 的 QQ 工具必须指向当前会话；没绑定也拒绝
-      const denial = sessionBindingDenial(exec, exec?.arguments)
+      const denial = name.startsWith('mcp__snowluma__') && (!trustedSelfKeyOf(exec) || ['key', 'groupId', 'token'].some(field => Object.hasOwn(exec.arguments ?? {}, field))) ? SESSION_UNAVAILABLE : ''
       if (denial) {
         noteBindingDenial(exec, name)
         return denial

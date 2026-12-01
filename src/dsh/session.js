@@ -96,7 +96,8 @@ export function createDshSession(b) {
         throw new Error('会话创建期间已重置，丢弃新会话');
       }
       // 新上下文在绑定前初始化来源账本，区别于启动恢复的未知旧历史。
-      b.getSocialV2State?.(key);
+      b.getSocialV2State(key);
+      if (b.saveSocialV2State() === false) throw new Error('会话凭据保存失败');
       b.state.sessions[key] = sessionId;
       b.state.sessionPolicies[key] = policy;
       b.reverse.set(sessionId, key);

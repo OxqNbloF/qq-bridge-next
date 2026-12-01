@@ -1,3 +1,4 @@
+import { savedConversationFiles } from './conversation-state-fixture.mjs';
 import { redactMemoryMigrationBackups, redactMemoryPool, redactActivityLog } from '../src/memory/redact.js';
 import { spawnSync } from 'node:child_process';
 import { createMessageArchive } from '../src/store/archive.js';
@@ -141,7 +142,7 @@ test('partial privacy reset remains durably frozen and can be retried without un
     assert.equal(st.modelSourcesIncomplete, true);
     assert.throws(() => h.memoryAPI.append(key, 'term', '不可解冻', { meaning: '不写' }), /model-sources-incomplete/);
     restarted = await bridgeHarness({ config: { architecture: { gateV2: true } }, files: {
-      'state/social-v2.json': fs.readFileSync(path.join(h.temp, 'state/social-v2.json'), 'utf8'),
+      ...savedConversationFiles(h.temp),
     } });
     assert.equal(restarted.getSocialV2State(key).modelSourcesIncomplete, true);
     assert.throws(() => restarted.memoryAPI.append(key, 'term', '重启仍冻结', { meaning: '不写' }), /model-sources-incomplete/);
@@ -162,12 +163,12 @@ test('privacy reset refuses readonly session mapping and preserves its durable f
     first.saveSocialV2State();
     const savedState = JSON.parse(fs.readFileSync(path.join(first.temp, 'state/sessions.json'), 'utf8'));
     savedState.schemaVersion = 999;
-    h = await bridgeHarness({ config, savedState, files: { 'state/social-v2.json': fs.readFileSync(path.join(first.temp, 'state/social-v2.json'), 'utf8') } });
+    h = await bridgeHarness({ config, savedState, files: { ...savedConversationFiles(first.temp) } });
     h.setMode('chat');
     assert.throws(() => h.memoryAPI.resetContext(key, { confirm: true }), error => error.statusCode === 503);
     assert.equal(h.getSocialV2State(key).modelSourcesIncomplete, true);
     assert.equal(JSON.parse(fs.readFileSync(path.join(h.temp, 'state/sessions.json'), 'utf8')).sessions[key], old);
-    restarted = await bridgeHarness({ config, savedState, files: { 'state/social-v2.json': fs.readFileSync(path.join(h.temp, 'state/social-v2.json'), 'utf8') } });
+    restarted = await bridgeHarness({ config, savedState, files: { ...savedConversationFiles(h.temp) } });
     assert.equal(restarted.getSocialV2State(key).modelSourcesIncomplete, true);
     assert.throws(() => restarted.memoryAPI.append(key, 'term', '重启不可解冻', { meaning: '不写' }), /model-sources-incomplete/);
   } finally { await restarted?.close(); await h?.close(); await first.close(); }
@@ -191,7 +192,7 @@ test('privacy reset reports learner unlink failure, remains frozen after restart
     assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).sessionId, sid);
     restarted = await bridgeHarness({ config, files: {
       'state/memory-session.json': fs.readFileSync(file, 'utf8'),
-      'state/social-v2.json': fs.readFileSync(path.join(h.temp, 'state/social-v2.json'), 'utf8'),
+      ...savedConversationFiles(h.temp),
     } });
     assert.throws(() => restarted.memoryAPI.append(key, 'alias', '不得回写', { target: '790' }), /model-sources-incomplete/);
     await assert.rejects(h.ensureMemoryLearnerSession(key), /冻结|incomplete/);
@@ -271,7 +272,7 @@ test('privacy reset keeps frozen after identity persistence failure and retries 
     assert.throws(() => h.memoryAPI.resetContext(key, { confirm: true }), error => error.statusCode === 503);
     assert.equal(h.getSocialV2State(key).modelSourcesIncomplete, true);
     assert.equal(fs.readFileSync(h.IDENTITY_FILE, 'utf8'), original);
-    assert.equal(JSON.parse(fs.readFileSync(path.join(h.temp, 'state/social-v2.json'), 'utf8')).conversations[key].modelSourcesIncomplete, true);
+    assert.equal(JSON.parse(fs.readFileSync(path.join(h.temp, 'state/windows.json'), 'utf8')).conversations[key].modelSourcesIncomplete, true);
     mocked.mock.restore(); h.memoryAPI.resetContext(key, { confirm: true });
     assert.doesNotMatch(fs.readFileSync(h.IDENTITY_FILE, 'utf8'), /待删除身份/);
   } finally { mocked?.mock.restore(); await h.close(); }
@@ -295,21 +296,21 @@ test('privacy reset detects a silently skipped freeze write rather than acknowle
   let mocked;
   try {
     const key = 'group:456'; h.getSocialV2State(key); h.saveSocialV2State();
-    const file = path.join(h.temp, 'state/social-v2.json'), rename = fs.renameSync;
+    const file = path.join(h.temp, 'state/windows.json'), rename = fs.renameSync;
     mocked = t.mock.method(fs, 'renameSync', (from, to) => to === file ? undefined : rename(from, to));
     assert.throws(() => h.memoryAPI.resetContext(key, { confirm: true }), error => error.statusCode === 503);
     assert.equal(h.getSocialV2State(key).modelSourcesIncomplete, true);
   } finally { mocked?.mock.restore(); await h.close(); }
 });
 
-test('memory API preserves legacy source attribution while member gating is disabled', () => {
+test('memory API excludes legacy messages with unattributed actors', () => {
   const state = { recentMessages: [{ messageId: 'legacy-without-actor' }], unread: [] };
   let sources;
   const api = createMemoryAPI({ cfg: { architecture: { gateV2: false } }, getSocialV2State: () => state,
     modeAdapterForKey: () => ({ memoryPolicy: { write: ['activeTopic'] } }),
     appendMemoryV2: (st, category, content, extra) => { sources = extra.sourceMessageIds; } });
   api.append('group:456', 'activeTopic', '历史归因');
-  assert.deepEqual(sources, ['legacy-without-actor']);
+  assert.deepEqual(sources, []);
 });
 
 test('compressor filters current denied sources, rechecks after await, and rejects denied or unresolved subjects', async () => {
@@ -440,6 +441,7 @@ for (const mode of ['chat', 'closed-agent', 'reserved', 'reserved2']) test(`${mo
   h.setMode(mode);
   const key = mode === 'closed-agent' ? 'private:123' : 'group:456';
   const st = h.getSocialV2State(key);
+  st.modelSourceQqs = ['999'];
   const server = h.startConsoleServer();
   if (!server.listening) await new Promise(resolve => server.once('listening', resolve));
   const call = async (suffix, body, target = key) => {
@@ -686,6 +688,7 @@ test('redact during learner creation discards the in-flight session instead of p
 
 test('explicit term message sources narrow deletion and survive the tool HTTP boundary', async () => {
   const h = await bridgeHarness();
+  h.getSocialV2State('group:456').recentMessages.push({ userId: '999', messageId: 'actual-source' });
   const server = h.startConsoleServer();
   if (!server.listening) await new Promise(resolve => server.once('listening', resolve));
   try {
@@ -700,7 +703,7 @@ test('redact interrupts an active learner wait and prevents old compression resu
   const h = await bridgeHarness({ config: { archive: { enabled: true }, memory: { enabled: true } } });
   try {
     const key = 'group:456';
-    h.messageArchive.append({ conv_id: key, msg_id: 'waiting-source', from: 'user', text: 'secret' });
+    h.messageArchive.append({ conv_id: key, msg_id: 'waiting-source', user_id: '999', from: 'user', text: 'secret' });
     const pending = h.compressConversation(key);
     for (let i = 0; i < 100 && !h.calls.prompts.length; i++) await new Promise(resolve => setTimeout(resolve, 5));
     assert.equal(h.calls.prompts.length, 1);
@@ -737,7 +740,7 @@ for (const cli of [false, true]) test(`${cli ? 'CLI' : 'in-process'} redact remo
       assert.deepEqual(st.recentMessages, [keep]);
       assert.deepEqual(st.unread, [keep]);
     }
-    const saved = JSON.parse(fs.readFileSync(path.join(cliRoot ?? h.temp, 'state/social-v2.json'), 'utf8'));
+    const saved = JSON.parse(fs.readFileSync(path.join(cliRoot ?? h.temp, 'state/windows.json'), 'utf8'));
     assert.deepEqual(saved.conversations[key].recentMessages, [keep]);
     assert.deepEqual(saved.conversations[key].unread, [keep]);
     assert.deepEqual(saved.conversations['group:789'].unread, other.unread);
@@ -1016,15 +1019,12 @@ test('new and merged light memory share the 50-source bound', async () => {
   try {
     const st = h.getSocialV2State('group:456');
     const sources = Array.from({ length: 51 }, (_, i) => `source-${i}`);
-    const { appendMemoryV2 } = createParticipationV2({ redactKnownTokensOnly: String, saveSocialV2State() {} });
-    appendMemoryV2(st, 'activeTopic', 'new topic', { sourceMessageIds: sources });
-    appendMemoryV2(st, 'pendingThought', 'new thought', { sourceMessageIds: sources });
-    appendMemoryV2(st, 'memberImpression', 'new impression', { target: '22222', sourceMessageIds: sources });
-    assert.deepEqual(st.activeTopics[0].sourceMessageIds, []);
-    assert.deepEqual(st.pendingThoughts[0].sourceMessageIds, []);
-    assert.deepEqual(st.memberImpressions['22222'].sourceMessageIds, []);
-    appendMemoryV2(st, 'activeTopic', 'bounded topic', { sourceMessageIds: sources.slice(0, 50) });
-    appendMemoryV2(st, 'activeTopic', 'bounded topic', { sourceMessageIds: sources.slice(50) });
+    st.recentMessages = sources.map(messageId => ({ messageId, userId: '22222' }));
+    for (const category of ['activeTopic', 'pendingThought', 'memberImpression']) {
+      assert.throws(() => h.memoryAPI.append('group:456', category, 'too many', { target: '22222', sourceMessageIds: sources }), /最多 50/);
+    }
+    h.memoryAPI.append('group:456', 'activeTopic', 'bounded topic', { sourceMessageIds: sources.slice(0, 50) });
+    h.memoryAPI.append('group:456', 'activeTopic', 'bounded topic', { sourceMessageIds: sources.slice(50) });
     assert.deepEqual(st.activeTopics.find(item => item.text === 'bounded topic').sourceMessageIds, []);
   } finally { await h.close(); }
 });
@@ -1036,7 +1036,7 @@ for (const phase of ['ensure', 'accept', 'result']) test(`cross-conversation inv
   const prompt = h.api.sessions.prompt;
   if (phase === 'accept') h.api.sessions.prompt = async params => { const value = await prompt(params); await gate; return value; };
   try {
-    h.messageArchive.append({ conv_id: 'group:456', msg_id: 'source', from: 'user', text: 'secret' });
+    h.messageArchive.append({ conv_id: 'group:456', msg_id: 'source', user_id: '999', from: 'user', text: 'secret' });
     if (phase === 'ensure') {
       await h.ensureMemoryLearnerSession('group:456');
       const follow = h.api.events.follow;
@@ -1065,6 +1065,7 @@ test('light HTTP source attribution preserves unrelated topics and reports parti
   const server = h.startConsoleServer();
   if (!server.listening) await new Promise(resolve => server.once('listening', resolve));
   const append = async (category, content, id) => {
+    h.getSocialV2State('group:456').recentMessages.push({ userId: '999', messageId: id });
     const response = await fetch(`http://127.0.0.1:${server.address().port}/api/console/memory/append`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-console-token': h.cfg.consoleToken }, body: JSON.stringify({ key: 'group:456', category, content, extra: { sourceMessageIds: [id], meaning: 'meaning' } }) });
     assert.equal(response.status, 200);
   };

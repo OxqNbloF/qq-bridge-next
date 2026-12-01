@@ -6,6 +6,9 @@ export const SCHEMA_KEY = 'schemaVersion';
 export const SCHEMA_VERSIONS = Object.freeze({
   sessions: 1,
   'social-v2': 1,
+  windows: 1,
+  'agent-tokens': 1,
+  'wake-presence': 1,
   'initial-prompts': 1,
   'role-inject': 1,
   archive: 1,
@@ -19,6 +22,9 @@ export const SCHEMA_VERSIONS = Object.freeze({
 const MIGRATIONS = Object.freeze({
   sessions: { 0: (doc) => doc },
   'social-v2': { 0: (doc) => doc },
+  windows: { 0: (doc) => doc },
+  'agent-tokens': { 0: (doc) => doc },
+  'wake-presence': { 0: (doc) => doc },
   'initial-prompts': { 0: (doc) => doc },
   'role-inject': { 0: (doc) => doc },
   archive: { 0: (doc) => doc },

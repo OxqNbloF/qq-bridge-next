@@ -2,8 +2,8 @@
   "sourceAll": [
     "qq_collect_sticker",
     "qq_get_active_members",
+    "qq_get_forward_media",
     "qq_get_forward_msg",
-    "qq_get_group_history",
     "qq_get_group_members",
     "qq_get_message_detail",
     "qq_get_message_images",
@@ -13,7 +13,6 @@
     "qq_get_self_image",
     "qq_get_sticker_image",
     "qq_get_unread_messages",
-    "qq_list_groups",
     "qq_list_stickers",
     "qq_list_voices",
     "qq_mark_read",
@@ -21,1213 +20,825 @@
     "qq_memory_clear",
     "qq_memory_query",
     "qq_memory_remove",
+    "qq_memory_update",
     "qq_reply",
     "qq_report_feedback",
     "qq_send_burst",
-    "qq_send_group_message",
     "qq_send_message",
     "qq_send_poke",
-    "qq_send_private_message",
     "qq_send_sticker",
     "qq_send_voice",
     "qq_set_sticker_remark",
     "qq_set_wake_config",
     "qq_social_state",
-    "qq_status",
     "qq_sticker_note",
-    "qq_wait_for_messages"
+    "qq_wait_for_messages",
+    "web_fetch",
+    "web_search"
   ],
   "profiles": {
     "closed-agent/all-tools-on": {
       "qq_collect_sticker": {
         "params": [
-          "key",
           "messageId",
-          "remark",
-          "token"
+          "remark"
         ],
         "required": [
-          "key",
-          "messageId",
-          "token"
+          "messageId"
         ]
       },
       "qq_get_active_members": {
         "params": [
-          "key",
-          "limit",
-          "token"
+          "limit"
+        ],
+        "required": []
+      },
+      "qq_get_forward_media": {
+        "params": [
+          "media"
         ],
         "required": [
-          "key",
-          "token"
+          "media"
         ]
       },
       "qq_get_forward_msg": {
         "params": [
-          "id",
-          "key",
-          "token"
+          "id"
         ],
         "required": [
-          "id",
-          "key",
-          "token"
-        ]
-      },
-      "qq_get_group_history": {
-        "params": [
-          "groupId",
-          "messageSeq"
-        ],
-        "required": [
-          "groupId"
+          "id"
         ]
       },
       "qq_get_group_members": {
         "params": [
-          "key",
-          "limit",
-          "token"
+          "limit"
         ],
-        "required": [
-          "key",
-          "token"
-        ]
+        "required": []
       },
       "qq_get_message_detail": {
         "params": [
-          "key",
-          "messageId",
-          "target",
-          "token"
+          "messageId"
         ],
         "required": [
-          "messageId",
-          "token"
+          "messageId"
         ]
       },
       "qq_get_message_images": {
         "params": [
-          "key",
-          "messageId",
-          "token"
+          "messageId"
         ],
         "required": [
-          "key",
-          "messageId",
-          "token"
+          "messageId"
         ]
       },
       "qq_get_my_recent_messages": {
         "params": [
-          "key",
-          "limit",
-          "token"
+          "limit"
         ],
-        "required": [
-          "key",
-          "token"
-        ]
+        "required": []
       },
       "qq_get_prompt": {
-        "params": [
-          "key",
-          "token"
-        ],
-        "required": [
-          "key",
-          "token"
-        ]
+        "params": [],
+        "required": []
       },
       "qq_get_recent_messages": {
         "params": [
-          "key",
           "limit",
-          "offset",
-          "token"
+          "offset"
         ],
-        "required": [
-          "key",
-          "token"
-        ]
+        "required": []
       },
       "qq_get_self_image": {
-        "params": [
-          "key",
-          "token"
-        ],
-        "required": [
-          "key",
-          "token"
-        ]
+        "params": [],
+        "required": []
       },
       "qq_get_sticker_image": {
         "params": [
-          "key",
-          "stickerId",
-          "token"
+          "stickerId"
         ],
         "required": [
-          "key",
-          "stickerId",
-          "token"
+          "stickerId"
         ]
       },
       "qq_get_unread_messages": {
         "params": [
           "afterSeq",
-          "key",
-          "limit",
-          "token"
+          "limit"
         ],
-        "required": [
-          "key",
-          "token"
-        ]
-      },
-      "qq_list_groups": {
-        "params": [],
         "required": []
       },
       "qq_list_stickers": {
         "params": [
           "count",
-          "key",
           "query",
-          "refresh",
-          "token"
+          "refresh"
         ],
-        "required": [
-          "key",
-          "token"
-        ]
+        "required": []
       },
       "qq_list_voices": {
         "params": [
-          "key",
-          "probe",
-          "token"
+          "probe"
         ],
-        "required": [
-          "key",
-          "token"
-        ]
+        "required": []
       },
       "qq_mark_read": {
         "params": [
-          "key",
-          "throughSeq",
-          "token"
+          "throughSeq"
         ],
-        "required": [
-          "key",
-          "token"
-        ]
+        "required": []
       },
       "qq_memory_append": {
         "params": [
           "category",
           "content",
-          "extra",
-          "key",
-          "token"
+          "extra"
         ],
         "required": [
           "category",
-          "content",
-          "key",
-          "token"
+          "content"
         ]
       },
       "qq_memory_clear": {
         "params": [
-          "category",
-          "key",
-          "token"
+          "category"
         ],
-        "required": [
-          "key",
-          "token"
-        ]
+        "required": []
       },
       "qq_memory_query": {
         "params": [
           "category",
-          "key",
-          "token"
+          "q"
         ],
-        "required": [
-          "key",
-          "token"
-        ]
+        "required": []
       },
       "qq_memory_remove": {
         "params": [
           "category",
           "content",
-          "key",
-          "target",
-          "token"
+          "target"
         ],
         "required": [
+          "category"
+        ]
+      },
+      "qq_memory_update": {
+        "params": [
           "category",
-          "key",
-          "token"
+          "newContent",
+          "newExtra",
+          "oldContent",
+          "target"
+        ],
+        "required": [
+          "category"
         ]
       },
       "qq_reply": {
         "params": [
-          "groupId",
+          "atUserId",
           "message",
-          "replyToMessageId",
-          "token"
+          "replyToMessageId"
         ],
         "required": [
-          "groupId",
           "message",
-          "replyToMessageId",
-          "token"
+          "replyToMessageId"
         ]
       },
       "qq_report_feedback": {
         "params": [
-          "key",
           "level",
-          "message",
-          "token"
+          "message"
         ],
         "required": [
-          "key",
-          "message",
-          "token"
+          "message"
         ]
       },
       "qq_send_burst": {
         "params": [
-          "groupId",
           "messages",
-          "token"
+          "replyToMessageId"
         ],
         "required": [
-          "groupId",
-          "messages",
-          "token"
-        ]
-      },
-      "qq_send_group_message": {
-        "params": [
-          "groupId",
-          "message",
-          "replyToMessageId",
-          "token"
-        ],
-        "required": [
-          "groupId",
-          "message",
-          "token"
+          "messages"
         ]
       },
       "qq_send_message": {
         "params": [
           "atUserId",
-          "content",
           "gapMode",
           "gapMs",
           "gaps",
-          "key",
-          "message",
           "messages",
-          "replyToMessageId",
-          "target",
-          "text",
-          "token"
+          "replyToMessageId"
         ],
         "required": [
-          "token"
+          "messages"
         ]
       },
       "qq_send_poke": {
         "params": [
-          "key",
-          "targetUserId",
-          "token"
+          "targetUserId"
         ],
-        "required": [
-          "key",
-          "token"
-        ]
-      },
-      "qq_send_private_message": {
-        "params": [
-          "message",
-          "replyToMessageId",
-          "token",
-          "userId"
-        ],
-        "required": [
-          "message",
-          "token",
-          "userId"
-        ]
+        "required": []
       },
       "qq_send_sticker": {
         "params": [
           "atUserId",
-          "key",
           "replyToMessageId",
-          "stickerId",
-          "token"
+          "stickerId"
         ],
         "required": [
-          "key",
-          "stickerId",
-          "token"
+          "stickerId"
         ]
       },
       "qq_send_voice": {
         "params": [
-          "key",
+          "dryRun",
           "label",
+          "loudness",
+          "normalize",
           "readback",
-          "token",
           "verify",
-          "voice"
+          "voice",
+          "volume"
         ],
         "required": [
-          "key",
-          "token",
           "voice"
         ]
       },
       "qq_set_sticker_remark": {
         "params": [
-          "key",
           "remark",
-          "stickerId",
-          "token"
+          "stickerId"
         ],
         "required": [
-          "key",
           "remark",
-          "stickerId",
-          "token"
+          "stickerId"
         ]
       },
       "qq_set_wake_config": {
         "params": [
           "config",
-          "key",
-          "throughSeq",
-          "token"
+          "throughSeq"
         ],
         "required": [
-          "config",
-          "key",
-          "token"
+          "config"
         ]
       },
       "qq_social_state": {
-        "params": [
-          "key",
-          "token"
-        ],
-        "required": [
-          "key",
-          "token"
-        ]
-      },
-      "qq_status": {
         "params": [],
         "required": []
       },
       "qq_sticker_note": {
         "params": [
-          "key",
           "note",
           "stickerId",
           "tags",
-          "token",
           "usage"
         ],
         "required": [
-          "key",
-          "stickerId",
-          "token"
+          "stickerId"
         ]
       },
       "qq_wait_for_messages": {
         "params": [
-          "key",
           "minNewMessages",
           "purpose",
           "quietMs",
-          "timeoutMs",
-          "token"
+          "timeoutMs"
+        ],
+        "required": []
+      },
+      "web_fetch": {
+        "params": [
+          "url"
         ],
         "required": [
-          "key",
-          "token"
+          "url"
+        ]
+      },
+      "web_search": {
+        "params": [
+          "query"
+        ],
+        "required": [
+          "query"
         ]
       }
     },
     "reserved2/config.example.json": {
       "qq_collect_sticker": {
         "params": [
-          "key",
           "messageId",
-          "remark",
-          "token"
+          "remark"
         ],
         "required": [
-          "key",
-          "messageId",
-          "token"
+          "messageId"
         ]
       },
       "qq_get_active_members": {
         "params": [
-          "key",
-          "limit",
-          "token"
+          "limit"
+        ],
+        "required": []
+      },
+      "qq_get_forward_media": {
+        "params": [
+          "media"
         ],
         "required": [
-          "key",
-          "token"
+          "media"
         ]
       },
       "qq_get_forward_msg": {
         "params": [
-          "id",
-          "key",
-          "token"
+          "id"
         ],
         "required": [
-          "id",
-          "key",
-          "token"
+          "id"
         ]
       },
       "qq_get_group_members": {
         "params": [
-          "key",
-          "limit",
-          "token"
+          "limit"
         ],
-        "required": [
-          "key",
-          "token"
-        ]
+        "required": []
       },
       "qq_get_message_detail": {
         "params": [
-          "key",
-          "messageId",
-          "target",
-          "token"
+          "messageId"
         ],
         "required": [
-          "messageId",
-          "token"
+          "messageId"
         ]
       },
       "qq_get_message_images": {
         "params": [
-          "key",
-          "messageId",
-          "token"
+          "messageId"
         ],
         "required": [
-          "key",
-          "messageId",
-          "token"
+          "messageId"
         ]
       },
       "qq_get_my_recent_messages": {
         "params": [
-          "key",
-          "limit",
-          "token"
+          "limit"
         ],
-        "required": [
-          "key",
-          "token"
-        ]
+        "required": []
       },
       "qq_get_prompt": {
-        "params": [
-          "key",
-          "token"
-        ],
-        "required": [
-          "key",
-          "token"
-        ]
+        "params": [],
+        "required": []
       },
       "qq_get_recent_messages": {
         "params": [
-          "key",
           "limit",
-          "offset",
-          "token"
+          "offset"
         ],
-        "required": [
-          "key",
-          "token"
-        ]
+        "required": []
       },
       "qq_get_self_image": {
-        "params": [
-          "key",
-          "token"
-        ],
-        "required": [
-          "key",
-          "token"
-        ]
+        "params": [],
+        "required": []
       },
       "qq_get_sticker_image": {
         "params": [
-          "key",
-          "stickerId",
-          "token"
+          "stickerId"
         ],
         "required": [
-          "key",
-          "stickerId",
-          "token"
+          "stickerId"
         ]
       },
       "qq_get_unread_messages": {
         "params": [
           "afterSeq",
-          "key",
-          "limit",
-          "token"
+          "limit"
         ],
-        "required": [
-          "key",
-          "token"
-        ]
+        "required": []
       },
       "qq_list_stickers": {
         "params": [
           "count",
-          "key",
           "query",
-          "refresh",
-          "token"
+          "refresh"
         ],
-        "required": [
-          "key",
-          "token"
-        ]
+        "required": []
       },
       "qq_mark_read": {
         "params": [
-          "key",
-          "throughSeq",
-          "token"
+          "throughSeq"
         ],
-        "required": [
-          "key",
-          "token"
-        ]
+        "required": []
       },
       "qq_memory_append": {
         "params": [
           "category",
           "content",
-          "extra",
-          "key",
-          "token"
+          "extra"
         ],
         "required": [
           "category",
-          "content",
-          "key",
-          "token"
+          "content"
         ]
       },
       "qq_memory_clear": {
         "params": [
-          "category",
-          "key",
-          "token"
+          "category"
         ],
-        "required": [
-          "key",
-          "token"
-        ]
+        "required": []
       },
       "qq_memory_query": {
         "params": [
           "category",
-          "key",
-          "token"
+          "q"
         ],
-        "required": [
-          "key",
-          "token"
-        ]
+        "required": []
       },
       "qq_memory_remove": {
         "params": [
           "category",
           "content",
-          "key",
-          "target",
-          "token"
+          "target"
         ],
         "required": [
+          "category"
+        ]
+      },
+      "qq_memory_update": {
+        "params": [
           "category",
-          "key",
-          "token"
+          "newContent",
+          "newExtra",
+          "oldContent",
+          "target"
+        ],
+        "required": [
+          "category"
         ]
       },
       "qq_reply": {
         "params": [
-          "groupId",
+          "atUserId",
           "message",
-          "replyToMessageId",
-          "token"
+          "replyToMessageId"
         ],
         "required": [
-          "groupId",
           "message",
-          "replyToMessageId",
-          "token"
+          "replyToMessageId"
         ]
       },
       "qq_report_feedback": {
         "params": [
-          "key",
           "level",
-          "message",
-          "token"
+          "message"
         ],
         "required": [
-          "key",
-          "message",
-          "token"
+          "message"
         ]
       },
       "qq_send_burst": {
         "params": [
-          "groupId",
           "messages",
-          "token"
+          "replyToMessageId"
         ],
         "required": [
-          "groupId",
-          "messages",
-          "token"
-        ]
-      },
-      "qq_send_group_message": {
-        "params": [
-          "groupId",
-          "message",
-          "replyToMessageId",
-          "token"
-        ],
-        "required": [
-          "groupId",
-          "message",
-          "token"
+          "messages"
         ]
       },
       "qq_send_message": {
         "params": [
           "atUserId",
-          "content",
           "gapMode",
           "gapMs",
           "gaps",
-          "key",
-          "message",
           "messages",
-          "replyToMessageId",
-          "target",
-          "text",
-          "token"
+          "replyToMessageId"
         ],
         "required": [
-          "token"
+          "messages"
         ]
       },
       "qq_send_poke": {
         "params": [
-          "key",
-          "targetUserId",
-          "token"
+          "targetUserId"
         ],
-        "required": [
-          "key",
-          "token"
-        ]
-      },
-      "qq_send_private_message": {
-        "params": [
-          "message",
-          "replyToMessageId",
-          "token",
-          "userId"
-        ],
-        "required": [
-          "message",
-          "token",
-          "userId"
-        ]
+        "required": []
       },
       "qq_send_sticker": {
         "params": [
           "atUserId",
-          "key",
           "replyToMessageId",
-          "stickerId",
-          "token"
+          "stickerId"
         ],
         "required": [
-          "key",
-          "stickerId",
-          "token"
+          "stickerId"
         ]
       },
       "qq_set_wake_config": {
         "params": [
           "config",
-          "key",
-          "throughSeq",
-          "token"
+          "throughSeq"
         ],
         "required": [
-          "config",
-          "key",
-          "token"
+          "config"
         ]
       },
       "qq_social_state": {
-        "params": [
-          "key",
-          "token"
-        ],
-        "required": [
-          "key",
-          "token"
-        ]
-      },
-      "qq_status": {
         "params": [],
         "required": []
       },
       "qq_sticker_note": {
         "params": [
-          "key",
           "note",
           "stickerId",
           "tags",
-          "token",
           "usage"
         ],
         "required": [
-          "key",
-          "stickerId",
-          "token"
+          "stickerId"
         ]
       },
       "qq_wait_for_messages": {
         "params": [
-          "key",
           "minNewMessages",
           "purpose",
           "quietMs",
-          "timeoutMs",
-          "token"
+          "timeoutMs"
+        ],
+        "required": []
+      },
+      "web_fetch": {
+        "params": [
+          "url"
         ],
         "required": [
-          "key",
-          "token"
+          "url"
+        ]
+      },
+      "web_search": {
+        "params": [
+          "query"
+        ],
+        "required": [
+          "query"
         ]
       }
     },
     "reserved2/no-tools-config": {
       "qq_collect_sticker": {
         "params": [
-          "key",
           "messageId",
-          "remark",
-          "token"
+          "remark"
         ],
         "required": [
-          "key",
-          "messageId",
-          "token"
+          "messageId"
         ]
       },
       "qq_get_active_members": {
         "params": [
-          "key",
-          "limit",
-          "token"
+          "limit"
+        ],
+        "required": []
+      },
+      "qq_get_forward_media": {
+        "params": [
+          "media"
         ],
         "required": [
-          "key",
-          "token"
+          "media"
         ]
       },
       "qq_get_forward_msg": {
         "params": [
-          "id",
-          "key",
-          "token"
+          "id"
         ],
         "required": [
-          "id",
-          "key",
-          "token"
+          "id"
         ]
       },
       "qq_get_group_members": {
         "params": [
-          "key",
-          "limit",
-          "token"
+          "limit"
         ],
-        "required": [
-          "key",
-          "token"
-        ]
+        "required": []
       },
       "qq_get_message_detail": {
         "params": [
-          "key",
-          "messageId",
-          "target",
-          "token"
+          "messageId"
         ],
         "required": [
-          "messageId",
-          "token"
+          "messageId"
         ]
       },
       "qq_get_message_images": {
         "params": [
-          "key",
-          "messageId",
-          "token"
+          "messageId"
         ],
         "required": [
-          "key",
-          "messageId",
-          "token"
+          "messageId"
         ]
       },
       "qq_get_my_recent_messages": {
         "params": [
-          "key",
-          "limit",
-          "token"
+          "limit"
         ],
-        "required": [
-          "key",
-          "token"
-        ]
+        "required": []
       },
       "qq_get_prompt": {
-        "params": [
-          "key",
-          "token"
-        ],
-        "required": [
-          "key",
-          "token"
-        ]
+        "params": [],
+        "required": []
       },
       "qq_get_recent_messages": {
         "params": [
-          "key",
           "limit",
-          "offset",
-          "token"
+          "offset"
         ],
-        "required": [
-          "key",
-          "token"
-        ]
+        "required": []
       },
       "qq_get_self_image": {
-        "params": [
-          "key",
-          "token"
-        ],
-        "required": [
-          "key",
-          "token"
-        ]
+        "params": [],
+        "required": []
       },
       "qq_get_sticker_image": {
         "params": [
-          "key",
-          "stickerId",
-          "token"
+          "stickerId"
         ],
         "required": [
-          "key",
-          "stickerId",
-          "token"
+          "stickerId"
         ]
       },
       "qq_get_unread_messages": {
         "params": [
           "afterSeq",
-          "key",
-          "limit",
-          "token"
+          "limit"
         ],
-        "required": [
-          "key",
-          "token"
-        ]
+        "required": []
       },
       "qq_list_stickers": {
         "params": [
           "count",
-          "key",
           "query",
-          "refresh",
-          "token"
+          "refresh"
         ],
-        "required": [
-          "key",
-          "token"
-        ]
+        "required": []
       },
       "qq_mark_read": {
         "params": [
-          "key",
-          "throughSeq",
-          "token"
+          "throughSeq"
         ],
-        "required": [
-          "key",
-          "token"
-        ]
+        "required": []
       },
       "qq_memory_append": {
         "params": [
           "category",
           "content",
-          "extra",
-          "key",
-          "token"
+          "extra"
         ],
         "required": [
           "category",
-          "content",
-          "key",
-          "token"
+          "content"
         ]
       },
       "qq_memory_clear": {
         "params": [
-          "category",
-          "key",
-          "token"
+          "category"
         ],
-        "required": [
-          "key",
-          "token"
-        ]
+        "required": []
       },
       "qq_memory_query": {
         "params": [
           "category",
-          "key",
-          "token"
+          "q"
         ],
-        "required": [
-          "key",
-          "token"
-        ]
+        "required": []
       },
       "qq_memory_remove": {
         "params": [
           "category",
           "content",
-          "key",
-          "target",
-          "token"
+          "target"
         ],
         "required": [
+          "category"
+        ]
+      },
+      "qq_memory_update": {
+        "params": [
           "category",
-          "key",
-          "token"
+          "newContent",
+          "newExtra",
+          "oldContent",
+          "target"
+        ],
+        "required": [
+          "category"
         ]
       },
       "qq_reply": {
         "params": [
-          "groupId",
+          "atUserId",
           "message",
-          "replyToMessageId",
-          "token"
+          "replyToMessageId"
         ],
         "required": [
-          "groupId",
           "message",
-          "replyToMessageId",
-          "token"
+          "replyToMessageId"
         ]
       },
       "qq_report_feedback": {
         "params": [
-          "key",
           "level",
-          "message",
-          "token"
+          "message"
         ],
         "required": [
-          "key",
-          "message",
-          "token"
+          "message"
         ]
       },
       "qq_send_burst": {
         "params": [
-          "groupId",
           "messages",
-          "token"
+          "replyToMessageId"
         ],
         "required": [
-          "groupId",
-          "messages",
-          "token"
-        ]
-      },
-      "qq_send_group_message": {
-        "params": [
-          "groupId",
-          "message",
-          "replyToMessageId",
-          "token"
-        ],
-        "required": [
-          "groupId",
-          "message",
-          "token"
+          "messages"
         ]
       },
       "qq_send_message": {
         "params": [
           "atUserId",
-          "content",
           "gapMode",
           "gapMs",
           "gaps",
-          "key",
-          "message",
           "messages",
-          "replyToMessageId",
-          "target",
-          "text",
-          "token"
+          "replyToMessageId"
         ],
         "required": [
-          "token"
+          "messages"
         ]
       },
       "qq_send_poke": {
         "params": [
-          "key",
-          "targetUserId",
-          "token"
+          "targetUserId"
         ],
-        "required": [
-          "key",
-          "token"
-        ]
-      },
-      "qq_send_private_message": {
-        "params": [
-          "message",
-          "replyToMessageId",
-          "token",
-          "userId"
-        ],
-        "required": [
-          "message",
-          "token",
-          "userId"
-        ]
+        "required": []
       },
       "qq_send_sticker": {
         "params": [
           "atUserId",
-          "key",
           "replyToMessageId",
-          "stickerId",
-          "token"
+          "stickerId"
         ],
         "required": [
-          "key",
-          "stickerId",
-          "token"
+          "stickerId"
         ]
       },
       "qq_set_wake_config": {
         "params": [
           "config",
-          "key",
-          "throughSeq",
-          "token"
+          "throughSeq"
         ],
         "required": [
-          "config",
-          "key",
-          "token"
+          "config"
         ]
       },
       "qq_social_state": {
-        "params": [
-          "key",
-          "token"
-        ],
-        "required": [
-          "key",
-          "token"
-        ]
-      },
-      "qq_status": {
         "params": [],
         "required": []
       },
       "qq_sticker_note": {
         "params": [
-          "key",
           "note",
           "stickerId",
           "tags",
-          "token",
           "usage"
         ],
         "required": [
-          "key",
-          "stickerId",
-          "token"
+          "stickerId"
         ]
       },
       "qq_wait_for_messages": {
         "params": [
-          "key",
           "minNewMessages",
           "purpose",
           "quietMs",
-          "timeoutMs",
-          "token"
+          "timeoutMs"
+        ],
+        "required": []
+      },
+      "web_fetch": {
+        "params": [
+          "url"
         ],
         "required": [
-          "key",
-          "token"
+          "url"
+        ]
+      },
+      "web_search": {
+        "params": [
+          "query"
+        ],
+        "required": [
+          "query"
         ]
       }
     }

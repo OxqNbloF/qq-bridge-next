@@ -15,6 +15,10 @@ export function readJsonSafe(file, fallback, required = false) {
   }
 }
 
+export function configRevision(file) {
+  return crypto.createHash('sha256').update(JSON.stringify(file)).digest('hex');
+}
+
 /** 读 config.json，不是普通对象就抛错，防回写抹掉配置 */
 export function readConfigObject(file) {
   const parsed = readJsonSafe(file, null, true);

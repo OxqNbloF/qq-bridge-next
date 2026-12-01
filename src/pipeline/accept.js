@@ -43,7 +43,7 @@ export function createPipelineAccept(b) {
       resolveAtName,
       resolveReply: async replyId => {
         const info = await b.resolveReplyInfo(kind, id, replyId, event.self_id);
-        if (info && cfg.architecture?.gateV2) {
+        if (info) {
           const st = b.socialV2?.conversations.get(conv);
           const stored = [...(st?.recentMessages ?? []), ...(st?.unread ?? [])]
             .find(message => String(message.messageId ?? '') === String(replyId));

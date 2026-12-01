@@ -1,25 +1,39 @@
+import { capabilityModeAllows, resolveProfile, scriptWakeTrigger, usesAgentWake } from '../runtime/profile-resolver.js';
 import { buildMessagePrompt } from './mode-prompt.js';
-import { extractForwardIds } from '../forward.js';
+import { recordInboundContext } from '../capabilities/context-media/index.js';
 import { getModeAdapter } from '../modes/registry.js';
 
 export function createModeDispatch(b) {
   async function dispatchModeMessage(input) {
     const { envelope, cfg, key, kind, id, flags, event, senderName, textContent, plainContent, mediaList, messageRef, quoteTargetIsSelf, isOwner, roleState, mentionsSelf } = input;
-    const adapter = getModeAdapter(b.modeForKey(key));
+    const mode = b.modeForKey(key);
+    const profile = resolveProfile(cfg, key, mode);
+    const wakeMode = profile.capabilities['wake-presence'];
+    const trigger = scriptWakeTrigger(profile);
+    const activeMode = usesAgentWake(cfg, key, mode) ? 'reserved2'
+      : trigger === 'social-rules' || profile.id === 'social-script' ? 'reserved'
+      : trigger || (wakeMode === 'script' && mode === 'reserved2') ? 'chat' : mode;
+    const adapter = getModeAdapter(activeMode);
     if (!adapter || flags.converse === false) return;
     // 来源只包含被拼入正文的作者；@ 和名字指认不是正文来源。
     const sourceQqs = [...new Set((envelope.sourceQqs ?? [envelope.sender.qq, ...(envelope.quote?.text ? [envelope.quote.senderQq] : [])])
       .filter(qq => /^[1-9]\d{0,15}$/.test(String(qq ?? ''))).map(String))];
+    const context = { ...input, sourceQqs };
+    if (b.scriptRunner?.enabled(key, 'context-media')) b.scriptRunner.run('context-media', 'onInbound', key, context);
+    else if (adapter.capabilities.context === 'snapshot' || b.scriptRunner?.enabled(key, 'context-media', 'agent')) {
+      recordInboundContext({ services: b }, context);
+    }
+    if (wakeMode === 'off') return;
+    if (trigger === 'mention-only' && kind === 'group' &&
+        !mentionsSelf && !quoteTargetIsSelf && !b.isDirectAddress(plainContent, event, kind, envelope.mentions)) return;
     const identityRoster = adapter.capabilities.context !== 'snapshot' && kind === 'group' ? b.renderIdentityRoster(key, { exposeQq: cfg.identity?.exposeQqInPrompt === true }) : '';
     // 二代仿真：唤醒调度
     if (adapter.capabilities.context === 'snapshot') {
-      const sender = kind === 'group' ? senderName : '私聊';
-      b.appendSocialV2Message(key, sender, textContent, plainContent, quoteTargetIsSelf, isOwner, event.message_id ?? event.msg_id ?? null, mediaList, event.user_id ?? null, extractForwardIds(event.message ?? []), { unread: flags.respond, converse: true, noContext: !flags.context, sourceQqs });
       if (!flags.respond) {
         b.appendActivity(`${key} [reserved2] 消息仅入最近记录（该成员不计入回应）：${textContent.slice(0, 80)}`, event.message_id ?? event.msg_id ?? null);
         return;
       }
-      if (!b.gateDecide({ kind, id, qq: event.user_id, cfg, closedAgentOk: b.modeForKey(key, b.currentMode, cfg) === 'closed-agent', runtime: { paused: b.socialV2.paused, aiReply: true }, applyMemberPolicy: cfg.architecture?.gateV2 === true }).allowed) {
+      if (!b.gateDecide({ kind, id, qq: event.user_id, cfg, closedAgentOk: b.modeForKey(key, b.currentMode, cfg) === 'closed-agent', runtime: { paused: b.socialV2.paused, aiReply: true } }).allowed) {
         b.appendActivity(`${key} [reserved2] AI 已暂停，消息仅入库不唤醒：${textContent.slice(0, 80)}`, event.message_id ?? event.msg_id ?? null);
         return;
       }
@@ -121,15 +135,17 @@ export function createModeDispatch(b) {
 
     if (adapter.capabilities.exit === 'phase' ? !flags.respond : adapter.decide({ flags }).action !== 'wake') return;
     // 普通聊天也按到达顺序一条条处理，图片和文字不会乱序
-    if (!b.dshReady) await b.sendQueueHintOnce(key);
+    const ready = () => b.backendRuntime?.readyFor(key) ?? b.dshReady;
+    if (!profile.backend) return;
+    if (!ready()) await b.sendQueueHintOnce(key);
     const result = await b.deliverPrompt(key, promptText, { media: mediaList, sourceQqs });
     if (result?.queued) {
-      if (!b.dshReady) await b.sendQueueHintOnce(key);
+      if (!ready()) await b.sendQueueHintOnce(key);
       b.log(`消息已排队 (${key})`);
       return;
     }
-    if (result?.retried) return;
-    if (result?.ok && !result.command && cfg.ackMessage && adapter.sendPolicy.mode !== 'tools-only') {
+    if (result?.retried || result?.skipped) return;
+    if (result?.ok && !result.command && cfg.ackMessage && capabilityModeAllows(cfg, key, mode, 'messaging', 'script')) {
       await b.sendToQQ(key, cfg.ackMessage);
     }
     if (result?.ok) b.log(`已投递 ${key}: ${promptText.slice(0, 80)}${promptText.length > 80 ? '…' : ''}`);

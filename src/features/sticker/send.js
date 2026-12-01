@@ -7,7 +7,12 @@ import { findSticker, markStickerUsed, stickerForScope, applyStickerNote } from 
 export function createStickerSender(b) {
   // 按 emoji_id/url/md5 发送一个收藏表情
   async function sendStickerV2(key, stickerRef, options = {}) {
-    const assertSendAllowed = b.captureSendGuard(key, { ai: true, explicitAllow: true });
+    const { agentCall = true, assertCurrent } = options;
+    const sendGuard = b.captureSendGuard(key, { ai: agentCall, explicitAllow: true });
+    const assertSendAllowed = () => {
+      assertCurrent?.();
+      sendGuard();
+    };
     // 发前强制同步，确保新增可用、已删不发
     const synced = await b.syncStickerLibrary(true);
     const entry = findSticker(synced?.entries ?? b.stickerEntries, stickerRef);
@@ -37,7 +42,7 @@ export function createStickerSender(b) {
     }
     segments.push({ type: 'image', data: { file: 'base64://' + image.buffer.toString('base64') } });
     const data = await b.enqueueOutbound(key, {
-      segments, ai: true, channel: 'tool', group: 'sticker', explicitAllow: true, assertSendAllowed,
+      segments, ai: agentCall, channel: agentCall ? 'tool' : 'console', group: 'sticker', explicitAllow: true, assertSendAllowed,
       beforeDelay: b.randInt(800, 2000), archiveText: `[表情:${entry.id}]`,
       archiveOptions: {
         replyTo: replyToMessageId === undefined || replyToMessageId === null || String(replyToMessageId).trim() === '' ? null : String(replyToMessageId).trim(),
@@ -71,11 +76,12 @@ export function createStickerSender(b) {
   }
 
   // 修改 QQ 收藏表情备注并同步本地 desc
-  async function setStickerRemarkV2(stickerId, remark) {
+  async function setStickerRemarkV2(stickerId, remark, assertCurrent) {
     const synced = await b.syncStickerLibrary(false);
     const entry = findSticker(synced?.entries ?? b.stickerEntries, stickerId);
     if (!entry) throw new Error(`找不到表情 ${stickerId}，请先用 qq_list_stickers 获取有效 id`);
     const cleanRemark = String(remark ?? '').trim().slice(0, 50);
+    assertCurrent?.();
     const response = await b.bot.request('modify_custom_face', { emoji_id: entry.id, desc: cleanRemark });
     if (!response || response.status !== 'ok' || response.retcode !== 0) {
       throw new Error(`modify_custom_face 失败: ${response?.wording || response?.retcode || 'unknown'}`);
@@ -92,10 +98,21 @@ export function createStickerSender(b) {
   }
 
   // 收藏聊天中的表情并写备注
-  async function collectStickerV2(key, messageRef, remark) {
-    const assertSendAllowed = b.captureSendGuard(key, { ai: true });
+  async function collectStickerV2(key, messageRef, remark, { assertCurrent, agentCall = true } = {}) {
+    const sendGuard = b.captureSendGuard(key, { ai: agentCall });
+    const assertSendAllowed = () => {
+      assertCurrent?.();
+      sendGuard();
+    };
     const st = b.getSocialV2State(key);
     const found = (st.recentMessages || []).find((m) => m && (String(m.seq) === String(messageRef) || (m.messageId && String(m.messageId) === String(messageRef))));
+    if (agentCall && found) {
+      const [kind, id] = key.split(':');
+      const decision = b.gateDecide({ kind, id: Number(id), qq: found.userId ?? found.user_id ?? found.sender?.qq });
+      if (!decision.allowed || !decision.flags.context || !decision.flags.memory) {
+        throw Object.assign(new Error('成员策略不允许收藏该消息的图片'), { statusCode: 403 });
+      }
+    }
     if (!found) throw new Error('找不到这条消息，请确认 messageId/seq 有效且属于当前会话');
     if (found.isSelf) throw new Error('不能收藏自己发的表情，只能收藏群友发的');
     const mediaList = Array.isArray(found.media) ? found.media : [];

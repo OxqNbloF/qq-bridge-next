@@ -18,7 +18,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { bridgeHarness } from './audit-bridge-harness.mjs';
+import { bridgeWithModelHistory as bridgeHarness } from './audit-bridge-harness.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const SNAPSHOT = path.join(ROOT, 'tests', 'contracts', 'http-auth-matrix.json');

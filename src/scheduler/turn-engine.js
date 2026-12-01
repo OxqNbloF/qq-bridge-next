@@ -4,7 +4,7 @@ import { compareRequests, rateDelay } from './queue.js';
 import { createLease } from './lease.js';
 
 // 只调度请求，不理解提示词、模式状态或 QQ 发送。
-export function createTurnEngine({ execute, allowed = () => true, ready = () => true, available = () => true, externalRunning = () => 0, emit = () => {}, now = Date.now, setTimeout, clearTimeout, maxConcurrent = 4, leaseMs = 900000 }) {
+export function createTurnEngine({ execute, allowed = () => true, ready = () => true, available = () => true, externalRunning = () => 0, rateHistory = (_request, times) => times, emit = () => {}, now = Date.now, setTimeout, clearTimeout, maxConcurrent = 4, leaseMs = 900000 }) {
   const conversations = new Map();
   const completed = new Set();
   const paused = new Set();
@@ -98,7 +98,7 @@ export function createTurnEngine({ execute, allowed = () => true, ready = () => 
       for (const state of conversations.values()) for (const entry of state.queue) {
         if (entry.phase === 'batching' && entry.readyAt <= now()) entry.phase = 'queued';
       }
-      if (!ready() || paused.has('*')) return;
+      if (paused.has('*')) return;
       const running = [...conversations.values()].filter((state) => state.active).length + externalRunning();
       let slots = Math.max(0, maxConcurrent - running);
       const candidates = [...conversations.entries()].filter(([conv, state]) => !state.active && state.queue.length && !paused.has(conv))
@@ -106,6 +106,7 @@ export function createTurnEngine({ execute, allowed = () => true, ready = () => 
         .sort((a, b) => compareRequests(a.entry, b.entry));
       for (const { conv, state, entry } of candidates) {
         if (slots <= 0) break;
+        if (!ready(entry.request)) continue;
         if (!allowed(entry.request)) {
           state.queue.shift();
           remember(entry.request.turnId);
@@ -115,7 +116,7 @@ export function createTurnEngine({ execute, allowed = () => true, ready = () => 
           continue;
         }
         if (!available(entry.request)) continue;
-        const wait = Math.max(entry.readyAt - now(), rateDelay(state.times, entry.request.rate, now()));
+        const wait = Math.max(entry.readyAt - now(), rateDelay(rateHistory(entry.request, state.times), entry.request.rate, now()));
         if (wait > 0) {
           if (entry.readyAt <= now() && !entry.rateNoted) {
             signal('turn:skipped', entry, { reason: 'rate' });
@@ -174,7 +175,7 @@ export function createTurnEngine({ execute, allowed = () => true, ready = () => 
       entry.phase = 'queued';
       void drain();
     });
-    const stashed = !!state.active || !ready() || !available(request) || paused.has('*') || paused.has(input.conv) || rateDelay(state.times, request.rate, now()) > 0
+    const stashed = !!state.active || !ready(request) || !available(request) || paused.has('*') || paused.has(input.conv) || rateDelay(rateHistory(request, state.times), request.rate, now()) > 0
       || [...conversations.values()].filter((value) => value.active).length + externalRunning() >= maxConcurrent;
     void drain();
     return { status: stashed ? 'stashed' : 'accepted', turnId, completion };

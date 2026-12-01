@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import { modeAdapters, getModeAdapter } from '../src/modes/registry.js';
 import { resolveMode } from '../src/conversations/mode-router.js';
 import { modeDependencyViolations, checkModeDependencies } from '../scripts/check-mode-dependencies.mjs';
-import { bridgeHarness } from './audit-bridge-harness.mjs';
+import { bridgeWithModelHistory as bridgeHarness } from './audit-bridge-harness.mjs';
 import { createToolGate } from '../src/features/tools/gate.js';
 import { createToolGateway, TOOL_ROUTES } from '../src/features/tools/gateway.js';
 import { createMemoryAPI } from '../src/memory/api.js';
@@ -15,7 +15,7 @@ for (const engineEnabled of [false, true]) test(`F12 工具清单与网关共用
     const b = {
       cfg: { modes: { engine: { [adapter.id]: engineEnabled } }, socialV2: { tools: {} } },
       modeForKey: () => adapter.id, modeAdapterForKey: () => adapter,
-      isSessionAllowedInCurrentMode: () => true, socialV2: {}, log() {},
+      isSessionAllowedInCurrentMode: () => true, socialV2: { conversations: new Map([[key, { modelSourceQqs: ['999'] }]]) }, gateDecide: () => ({ allowed: true, flags }), log() {},
       captureSendGuard: () => () => {},
     };
     Object.assign(b, createToolGate(b));
@@ -46,7 +46,7 @@ test('F12 memoryPolicy.write 保留五类兼容且逐类约束 API append', () =
     let current = adapter;
     const writes = [];
     const b = {
-      cfg: {}, modeAdapterForKey: () => current,
+      cfg: {}, gateDecide: () => ({ allowed: true, flags }), modeAdapterForKey: () => current,
       getSocialV2State: () => ({ recentMessages: [] }),
       appendMemoryV2: (_state, category) => writes.push(category),
       terms: { append: () => writes.push('term') }, appendAlias: () => writes.push('alias'),
@@ -300,7 +300,7 @@ test('会话 > 类型 > 全局路由，closed-agent 仅 owner 私聊', () => {
   for (const key of ['group:456', 'private:789']) assert.equal(resolveMode(key, { ...cfg, overrides: { [key]: { mode: 'closed-agent' } } }).mode, null);
   assert.equal(resolveMode('private:123', { ...cfg, overrides: { 'private:123': { mode: 'closed-agent' } } }).mode, 'closed-agent');
   assert.equal(resolveMode('private:123', { ...cfg, defaults: { private: 'closed-agent' } }).mode, null);
-  assert.deepEqual(resolveMode('group:456', { ...cfg, enabled: {} }), { mode: 'chat', source: 'global' });
+  assert.deepEqual(resolveMode('group:456', { ...cfg, enabled: {} }), { mode: 'reserved2', source: 'conversation' });
 });
 
 test('仅预设/模型的覆盖不冒充会话模式来源', () => {
@@ -366,7 +366,7 @@ for (const mode of Object.keys(modeAdapters)) test(`${mode} 共用记忆和调�
     h.getSocialV2State(key).activeTopics = [{ text: '模式共享记忆', lastMentionAt: Date.now() }];
     await h.deliverPrompt(key, '测试普通投递');
     assert.ok(h.calls.prompts.at(-1).content[0].text.includes('模式共享记忆'));
-    assert.equal(h.schedulerEnabled(key), true);
+    assert.ok(h.turnEngine.stats(key));
     const sid = h.state.sessions[key];
     const sent = h.calls.sent.length;
     const frames = ['turn/start', 'assistant/message', 'turn/end'].map((type) => ({ payload: {
@@ -487,12 +487,11 @@ test('记忆预算和会话隔离', async () => {
   } finally { await h.close(); }
 });
 
-test('模式灰度默认全关，类型默认不允许获得全工具权限', async () => {
+test('旧灰度配置不影响模式选择，类型默认不允许获得全工具权限', async () => {
   const { loadConfig } = await import('../src/infra/config.js');
   const load = (value) => loadConfig({ configFile: '/fixture', readJsonSafe: () => value, discoverDshLaunchToken: () => '' });
-  assert.deepEqual(load({}).modes.engine, Object.fromEntries(Object.keys(enabled).map((id) => [id, false])));
-  assert.equal(load({ modes: { engine: { chat: 'true', reserved: true } } }).modes.engine.chat, false);
-  assert.equal(load({ modes: { engine: { reserved: true } } }).modes.engine.reserved, true);
+  assert.equal(load({}).modes.engine, undefined);
+  assert.equal(load({ modes: { engine: { chat: false } } }).modes.engine, undefined);
   assert.throws(() => load({ modes: { defaults: { group: 'closed-agent' } } }), /只允许/);
   assert.throws(() => load({ modes: { defaults: { private: 'unknown' } } }), /只允许/);
 });
@@ -535,15 +534,15 @@ test('全局模式切换保留显式模式会话的在途工作', async () => {
   } finally { if (server) await new Promise((resolve) => server.close(resolve)); await h.close(); }
 });
 
-test('被关闭的模式覆盖不借全局已启用模式应用其 preset/model', async () => {
+test('会话模式覆盖采用自身 preset/model', async () => {
   const h = await fixture({ modes: { engine: { chat: true } } });
   try {
     h.setMode('chat'); h.setReady(true); h.setPresets(['qq-chat', 'qq-chat-v2', 'standard']);
     h.setConversationOverride('private:123', { mode: 'closed-agent', preset: 'standard', model: 'disabled-model' }, 'console');
-    assert.deepEqual(h.resolveConversationMode('private:123'), { mode: 'chat', source: 'global' });
+    assert.deepEqual(h.resolveConversationMode('private:123'), { mode: 'closed-agent', source: 'conversation' });
     await h.deliverPrompt('private:123', '普通聊天');
-    assert.match(h.sessionPolicy('private:123'), /qq-chat/);
-    assert.doesNotMatch(h.sessionPolicy('private:123'), /standard|disabled-model/);
+    assert.match(h.sessionPolicy('private:123'), /standard/);
+    assert.match(h.sessionPolicy('private:123'), /disabled-model/);
   } finally { await h.close(); }
 });
 
@@ -567,7 +566,7 @@ for (const mode of ['chat', 'reserved']) test(`${mode} 同策略退役保留普�
   } finally { await h.close(); }
 });
 
-for (const wakeReminder of [false, true]) test(`DSH 会话不存在时重建${wakeReminder ? '收尾提醒' : '唤醒'}，保留后续队列并发送新 token`, async () => {
+for (const wakeReminder of [false, true]) test(`DSH 会话不存在时重建${wakeReminder ? '收尾提醒' : '唤醒'}，保留后续队列并隔离新旧令牌`, async () => {
   const h = await fixture({ socialV2: { wake: { maxWakePerMinute: 0, maxWakePerHour: 0 } } });
   try {
     const key = 'group:456';
@@ -594,7 +593,7 @@ for (const wakeReminder of [false, true]) test(`DSH 会话不存在时重建${wa
     assert.notEqual(st.agentToken, token);
     assert.equal(h.calls.prompts.length, 1);
     const text = h.calls.prompts[0].content[0].text;
-    assert.ok(text.includes(st.agentToken));
+    assert.ok(!text.includes(st.agentToken));
     assert.ok(!text.includes(token));
     assert.match(text, wakeReminder ? /【提醒】/ : /引导唤醒/);
     assert.equal(h.turnEngine.stats(key).queueDepth, 1);
@@ -607,7 +606,7 @@ for (const wakeReminder of [false, true]) test(`DSH 会话不存在时重建${wa
   } finally { await h.close(); }
 });
 
-for (const path of ['console', 'prompt', 'outbox']) test(`${path} 预构建令牌在 not-found 重建及补投后使用当前值`, async () => {
+for (const path of ['console', 'prompt', 'outbox']) test(`${path} 重建及补投时剥离预构建提示中的令牌`, async () => {
   const h = await fixture(path === 'outbox' ? { modes: { engine: {} } } : {});
   let server;
   try {
@@ -641,7 +640,7 @@ for (const path of ['console', 'prompt', 'outbox']) test(`${path} 预构建令�
       await h.deliverPrompt(key, `【会话令牌】${token}（工具权限）\n普通令牌回归`);
       assert.equal(h.calls.prompts.length, 0);
       h.setReady(true);
-      if (path === 'outbox') await h.flushQueue();
+      if (path === 'outbox') { await h.flushQueue(); await h.turnEngine.replay(); }
       if (path === 'prompt') await h.turnEngine.replay();
       await wait();
     }
@@ -649,7 +648,7 @@ for (const path of ['console', 'prompt', 'outbox']) test(`${path} 预构建令�
     assert.notEqual(st.agentToken, token);
     assert.equal(h.calls.prompts.length, 1);
     const text = h.calls.prompts[0].content[0].text;
-    assert.ok(text.includes(`【会话令牌】${st.agentToken}`));
+    assert.ok(!text.includes(st.agentToken));
     assert.ok(!text.includes(token));
     assert.match(text, path === 'console' ? /后台令牌回归/ : /普通令牌回归/);
   } finally { if (server) await new Promise((resolve) => server.close(resolve)); await h.close(); }

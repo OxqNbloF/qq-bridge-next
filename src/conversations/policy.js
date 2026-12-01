@@ -3,10 +3,11 @@
 // 也负责作废不再需要的会话，并清掉相关记录
 import { resolveMode } from './mode-router.js';
 import { getModeAdapter } from '../modes/registry.js';
+import { normalizeProfileName } from '../infra/profile-config.js';
 import crypto from 'node:crypto';
 import path from 'node:path';
 import { unwrap } from '../dsh-client.js';
-import { normalizeOwnerQQ } from '../policy/access.js';
+import { canonicalV2Key, normalizeOwnerQQ } from '../policy/access.js';
 import { conversationGate } from '../gate/decide.js';
 import { normalizeModeInput, settingFromDshNamespace } from '../policy/mode.js';
 import { readJsonSafe } from '../store/fs-atomic.js';
@@ -52,13 +53,17 @@ export function createConversationPolicy(b) {
         return;
       }
     } catch (error) { if (requireOnline) throw error; }
+    loadLocalMode();
+    b.modeKnown = true;
+  }
+
+  function loadLocalMode() {
     const local = readJsonSafe(path.join(b.STATE_DIR, 'mode.json'), null);
     const fromLocal = local ? normalizeModeInput(local.mode) : null;
     if (fromLocal) b.currentMode = fromLocal;
     if (typeof local?.closedAgentPreset === 'string' && local.closedAgentPreset) {
       b.closedAgentPreset = local.closedAgentPreset;
     }
-    b.modeKnown = true;
   }
 
   // 取 DSH 现在有哪些预设，给控制台和保底逻辑用
@@ -79,8 +84,17 @@ export function createConversationPolicy(b) {
 
   const conversationEpochs = new Map();
   const conversationEpoch = (key) => conversationEpochs.get(key) ?? 0;
+  const profileModeMap = { chat: 'chat', 'social-script': 'reserved', autonomous: 'reserved2', privileged: 'closed-agent' };
   function resolveConversationMode(key, mode = b.currentMode, cfg = b.cfg) {
-    return resolveMode(key, { globalMode: mode, defaults: cfg.modes?.defaults, overrides: b.listConversationOverrides?.().conversations, ownerQQ: cfg.ownerQQ, enabled: cfg.modes?.engine });
+    const resolved = resolveMode(key, { globalMode: mode, defaults: cfg.modes?.defaults, overrides: b.listConversationOverrides?.().conversations, ownerQQ: cfg.ownerQQ });
+    if (resolved.source === 'conversation' || !resolved.mode) return resolved;
+    const canonical = canonicalV2Key(key);
+    const profileName = canonical ? cfg.conversations?.[canonical]?.profile : undefined;
+    if (!profileName) return resolved;
+    const mapped = profileModeMap[normalizeProfileName(profileName)];
+    if (!mapped) return resolved;
+    if (mapped === 'closed-agent' && (canonical !== `private:${cfg.ownerQQ}` || !/^[1-9]\d*$/.test(String(cfg.ownerQQ ?? '')))) return resolved;
+    return { mode: mapped, source: 'profile' };
   }
   function modeForKey(key, mode = b.currentMode, cfg = b.cfg) { return resolveConversationMode(key, mode, cfg).mode; }
 
@@ -139,6 +153,7 @@ export function createConversationPolicy(b) {
   // 给这个聊天的模式、预设和主人信息算一个指纹
   function sessionPolicy(key) {
     const mode = modeForKey(key);
+    if (b.backendRuntime && !b.backendRuntime.isWeb(key)) return b.backendRuntime.policyFingerprint(key);
     const override = resolveConversationMode(key).source === 'conversation' ? b.listConversationOverrides?.().conversations[key] : null;
     const base = [mode, modePreset(key, b.currentMode, b.cfg) ?? '', mode === 'closed-agent' ? b.cfg.ownerQQ : null];
     return JSON.stringify(override?.model || override?.reasoningEffort ? [...base, override.model ?? '', override.reasoningEffort ?? ''] : base);
@@ -146,6 +161,10 @@ export function createConversationPolicy(b) {
 
   // 这个聊天还是不是当前该用的那个会话
   function isCurrentSession(key, sessionId) {
+    if (b.state.backendSessions?.[key]?.sessionId === sessionId && sessionId) {
+      return b.backendRuntime?.isCurrentSession(key, sessionId) === true;
+    }
+    if (b.backendRuntime && !b.backendRuntime.isWeb(key)) return false;
     return isSessionAllowedInCurrentMode(key) && b.state.sessions[key] === sessionId
       && b.state.sessionPolicies[key] === sessionPolicy(key);
   }
@@ -155,9 +174,10 @@ export function createConversationPolicy(b) {
    */
   function stopRetiredSessionWork(sessionId, key = '') {
     void (async () => {
-      try { await b.withTimeout(b.api.stopSessionWork(sessionId), b.DSH_CONTROL_TIMEOUT_MS, 'stopSessionWork'); }
+      const web = b.backendRuntime?.web;
+      try { await b.withTimeout(web ? web.abortTurn(sessionId) : b.api.stopSessionWork(sessionId), b.DSH_CONTROL_TIMEOUT_MS, 'stopSessionWork'); }
       catch (error) { b.log(`⚠️ 停止旧会话失败 ${key}：${error?.message ?? error}；本地映射已撤销，请在 DSH 检查旧任务`); }
-      try { await b.withTimeout(b.api.workspace.archiveSession({ sessionId }), b.DSH_CONTROL_TIMEOUT_MS, 'archiveSession'); }
+      try { await b.withTimeout(web ? web.resetSession(sessionId) : b.api.workspace.archiveSession({ sessionId }), b.DSH_CONTROL_TIMEOUT_MS, 'archiveSession'); }
       catch (error) { b.log(`归档失效会话失败 ${key}: ${error?.message ?? error}`); }
     })();
   }
@@ -177,8 +197,9 @@ export function createConversationPolicy(b) {
   }
 
   // 作废一个聊天：删掉映射并清掉它的所有记录
-  function retireSession(key, { preserveQueue = false, preserveMemorySources = false } = {}) {
+  function retireSession(key, { preserveQueue = false, preserveMemorySources = false, preserveBackend = false } = {}) {
     conversationEpochs.set(key, conversationEpoch(key) + 1);
+    if (!preserveBackend) b.backendRuntime?.resetSession(key);
     b.resetOutbound?.(key);
     if (!preserveQueue) {
       b.cancelScheduledTurns?.(key, 'session-retired');
@@ -198,6 +219,7 @@ export function createConversationPolicy(b) {
     const st = b.socialV2.conversations.get(key);
     if (st) {
       // 保留旧 token 在脱敏集合中，但撤销它的调用权限。
+      st.agentEpoch = (st.agentEpoch ?? 0) + 1;
       st.agentToken = crypto.randomBytes(24).toString('hex');
       b.rememberAgentToken(key, st.agentToken);
       st.bootstrapSent = false;
@@ -246,5 +268,5 @@ export function createConversationPolicy(b) {
     }
   }
 
-  return { modeAdapterForKey: (key) => getModeAdapter(modeForKey(key)), resolveConversationMode, conversationEpoch, refreshMode, refreshPresetList, modeForKey, modeAllowed, resolvePresetName, modePreset, isSessionAllowedInCurrentMode, sessionPolicy, isCurrentSession, stopRetiredSessionWork, forgetConversationCaches, retireSession, reconcileSessionPolicies };
+  return { modeAdapterForKey: (key) => getModeAdapter(modeForKey(key)), resolveConversationMode, conversationEpoch, refreshMode, loadLocalMode, refreshPresetList, modeForKey, modeAllowed, resolvePresetName, modePreset, isSessionAllowedInCurrentMode, sessionPolicy, isCurrentSession, stopRetiredSessionWork, forgetConversationCaches, retireSession, reconcileSessionPolicies };
 }

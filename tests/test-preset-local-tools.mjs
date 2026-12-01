@@ -209,7 +209,7 @@ test('守卫仍放行 QQ MCP 命名空间与无害模型侧工具', async () => 
       const execution = { name: `${prefix}some_tool` };
       if (prefix === 'mcp__snowluma__') {
         execution.agent = { id: 'qqb-g-1' };
-        execution.arguments = { key: 'group:1' };
+        execution.arguments = {};
       }
       assert.equal(
         fakeTools._guard(execution), undefined,

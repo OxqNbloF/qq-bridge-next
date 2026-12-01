@@ -48,7 +48,7 @@ ok(/gatePolicyEntries'\)\.innerHTML = .*esc\(entry\.qq\)/s.test(html), '成员�
 ok(html.includes('/api/console/gate/member-policy/export?format=csv') && html.includes('/api/console/gate/member-policy/import'), 'JSON/CSV 导出和导入路径已接入');
 ok(/gatePolicy\.entries\.some\(\(entry\) => entry\.qq === qq\)/.test(html), '添加成员前检查重复 QQ');
 ok(/input\.group && input\.group !== gatePolicy\.group/.test(html), '导入前校验 JSON 群号与当前目标一致');
-ok(/gateV2 未开启，策略暂不生效/.test(html), 'gateV2 关闭时提示策略不会生效');
+ok(/id="schedulerConcurrency"/.test(html), '设置页提供调度并发上限' );
 ok(/setTimeout\(\(\) => URL\.revokeObjectURL\(link\.href\), 0\)/.test(html), 'CSV 下载完成后延迟释放对象 URL');
 ok(/api\('\/api\/console\/gate\/member-policy\/export\?format=csv[^\n]*, 0, true\)/.test(html), 'CSV 导出复用控制台令牌重试');
 ok(/id="voiceRefreshBtn"/.test(html) && /getElementById\('voiceRefreshBtn'\)\.addEventListener/.test(html), '刷新按钮已绑定事件');

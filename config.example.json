@@ -1,15 +1,19 @@
 {
-  "architecture": {
-    "gateV2": false,
-    "schedulerV2": {
-      "chat": false,
-      "closed-agent": false,
-      "reserved": false,
-      "reserved2": false,
-      "shadow": false,
-      "maxConcurrent": 4
+  "scheduler": {
+    "maxConcurrent": 4
+  },
+  "capabilities": {
+    "externalAllowlist": []
+  },
+  "backends": {
+    "dsh-web": {
+      "type": "dsh-web",
+      "baseUrl": "http://127.0.0.1:3080"
     }
   },
+  "profiles": {},
+  "conversations": {},
+  "runtimeDefaults": {},
   "dsh": {
     "baseUrl": "http://127.0.0.1:3080",
     "provider": "deepseek-official",

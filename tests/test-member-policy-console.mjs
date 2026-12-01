@@ -166,7 +166,7 @@ try {
     assert.equal(stalePut.status, 409, 'gateV2=false 时 PUT 也必须命中已有策略的 CAS');
     const loaded = await json('GET', `${base}?group=456`, undefined, {}, offServer);
     assert.equal(loaded.status, 200);
-    assert.equal(loaded.data.gateV2, false);
+    assert.equal('gateV2' in loaded.data, false);
     assert.equal(loaded.data.updatedAt, '2026-01-02T00:00:00.000Z');
     assert.equal(loaded.data.entries.length, 1);
     assert.equal((await json('GET', `${base}/effective?group=456&qq=101`, undefined, {}, offServer)).data.flags.respond, false);
@@ -203,7 +203,7 @@ try {
     assert.deepEqual(disk.groups['group:789'], preservedSeed.groups['group:789'], '其他群规则不得丢失');
     assert.deepEqual(disk.private, preservedSeed.private, '私聊规则不得丢失');
     assert.equal(disk.global['404']?.note, '全局屏蔽', '全局规则不得丢失');
-    assert.equal(disk.global['505'], undefined, 'gateV2=false 时不得误跑 ignore.sendQQ 迁移');
+    assert.equal(disk.global['505'], undefined, '已迁移的 ignore.sendQQ 不重复导入');
     assert.equal(disk.groups['group:456']?.rules['101']?.note, '已改');
     assert.equal(disk.groups['group:456']?.rules['102']?.flags.respond, false);
     assert.equal(disk.groups['group:456']?.rules['103'], undefined);

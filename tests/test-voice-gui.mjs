@@ -154,7 +154,7 @@ console.log('## 共享库符号完整性（防"用了但没 import"）');
     { file: path.join(ROOT, 'scripts/send-voice.mjs') },
     { file: voiceToolPath('voice-cli.mjs') },
     { file: voiceToolPath('voice-gui.mjs') },
-    { file: path.join(ROOT, 'src/app.js') }
+    { file: path.join(ROOT, 'src/main.js') }
   ];
   for (const { file: entryFile } of entrypoints) {
     const rel = path.relative(ROOT, entryFile).replace(/\\/g, '/');

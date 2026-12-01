@@ -5,7 +5,6 @@ export function createInboundAdmission(b) {
   function decideIncoming({ key, kind, id }, event, cfg, runtime) {
     return b.gateDecide({ kind, id, qq: event.user_id, cfg,
       closedAgentOk: b.modeForKey(key, b.currentMode, cfg) === 'closed-agent',
-      applyMemberPolicy: cfg.architecture?.gateV2 === true,
       ...(runtime ? { runtime } : {}),
     });
   }
@@ -23,7 +22,7 @@ export function createInboundAdmission(b) {
       card: event.sender?.card,
       nickname: event.sender?.nickname,
     });
-    return { key, kind, id, flags: cfg.architecture?.gateV2 ? decision.flags : DEFAULT_FLAGS, decision };
+    return { key, kind, id, flags: decision.flags, decision };
   }
 
   function allowIncomingRuntime(input) {

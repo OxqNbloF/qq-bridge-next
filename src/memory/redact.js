@@ -1,6 +1,7 @@
+import { readConversationDocument } from '../store/conversation-documents.js';
 import fs from 'node:fs';
 import path from 'node:path';
-import { atomicWriteText } from '../store/fs-atomic.js';
+import { atomicWriteJson, atomicWriteText } from '../store/fs-atomic.js';
 import { migrateDocument } from '../store/schema.js';
 import { LIGHT_MEMORY_KINDS } from './light.js';
 
@@ -69,10 +70,26 @@ export function redactActivityLog(file, key, messageId) {
 }
 
 
-// 可解析备份按会话/来源清理；坏格式或未来版本无法安全理解时只移除该份备份。
+export function redactConversationState(state, messageId) {
+  if (!state || typeof state !== 'object') return;
+  redactLightMemory(state, messageId);
+  for (const field of ['recentMessages', 'unread']) {
+    if (Array.isArray(state[field])) state[field] = state[field].filter(item => String(item?.messageId) !== String(messageId));
+  }
+}
+
+export function redactConversationFile(file, schema, key, messageId) {
+  if (!fs.existsSync(file)) return;
+  const document = readConversationDocument(file, schema);
+  const state = document.conversations[key];
+  if (!state) return;
+  redactConversationState(state, messageId);
+  atomicWriteJson(file, document);
+}
+
 export function redactMemoryMigrationBackups(stateDir, key, messageId) {
   const errors = [];
-  for (const name of ['social-v2.json.bak-identity-memory', 'pool/items.jsonl.bak-identity-memory', 'pool/items.jsonl.bak-terms-v2', 'slang.json.bak-terms-v2']) {
+  for (const name of ['social-v2.json.bak-identity-memory', 'windows.json.bak-identity-memory', 'pool/items.jsonl.bak-identity-memory', 'pool/items.jsonl.bak-terms-v2', 'slang.json.bak-terms-v2']) {
     const file = path.join(stateDir, name);
     let text;
     try { text = fs.readFileSync(file, 'utf8'); }
@@ -83,17 +100,11 @@ export function redactMemoryMigrationBackups(stateDir, key, messageId) {
     let next;
     try {
       const cleanText = text.replace(/^\uFEFF/, '');
-      if (name.startsWith('social-v2')) {
+      if (name.startsWith('social-v2') || name.startsWith('windows')) {
         const doc = JSON.parse(cleanText);
-        migrateDocument('social-v2', doc);
+        migrateDocument(name.startsWith('windows') ? 'windows' : 'social-v2', doc);
         if (!doc.conversations || typeof doc.conversations !== 'object' || Array.isArray(doc.conversations)) throw new Error('备份缺少会话表');
-        const state = doc.conversations[key];
-        if (state && typeof state === 'object') {
-          redactLightMemory(state, messageId);
-          for (const field of ['recentMessages', 'unread']) {
-            if (Array.isArray(state[field])) state[field] = state[field].filter(item => String(item.messageId) !== String(messageId));
-          }
-        }
+        redactConversationState(doc.conversations[key], messageId);
         next = JSON.stringify(doc, null, 2) + '\n';
       } else if (name.startsWith('slang')) {
         const items = JSON.parse(cleanText);

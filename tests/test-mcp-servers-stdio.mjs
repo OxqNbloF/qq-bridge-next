@@ -20,6 +20,7 @@ for (const { serverName, script } of SERVERS) {
     command: NODE,
     args: [path.join(ROOT, script)],
     cwd: ROOT,
+    ...(serverName === 'snowluma' ? { env: Object.fromEntries(['QQ_BRIDGE_URL', 'QQ_BRIDGE_AGENT_TOKEN'].filter(key => process.env[key]).map(key => [key, process.env[key]])) } : {}),
     stderr: 'pipe',
   });
   const client = new Client({ name: 'dsh-mcp-probe', version: '0.0.0' });

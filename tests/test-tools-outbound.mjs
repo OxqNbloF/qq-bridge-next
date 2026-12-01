@@ -1,3 +1,4 @@
+import { savedConversationFiles } from './conversation-state-fixture.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -21,6 +22,9 @@ async function fixture(mode, config = {}, globals = {}) {
   const h = await bridgeHarness({ config: { modes: { engine: enabled }, sendDelayMs: 0, socialV2: { send: { maxSendPerMinute: 0, maxSendPerHour: 0 } }, ...config }, globals });
   h.setMode(mode);
   const key = mode === 'closed-agent' ? 'private:123' : 'group:456';
+  if (!config.architecture) {
+    for (const id of h.cfg.allow.groups) h.getSocialV2State(`group:${id}`).modelSourceQqs = ['999'];
+  }
   const token = h.getSocialV2State(key).agentToken;
   const server = h.startConsoleServer();
   if (!server.listening) await new Promise((resolve) => server.once('listening', resolve));
@@ -155,7 +159,7 @@ test('F15 群发送缺来源 fail closed，不把工具参数目标当触发成�
     const f = await fixture('reserved2', { architecture: { gateV2 } });
     try {
       const result = await f.call('/api/agent/check-send', { key: f.key, token: f.token, tool: 'sendGroup', sourceQqs: ['789'], targetUserId: '789' });
-      assert.equal(result.status, gateV2 ? 403 : 200, JSON.stringify(result));
+      assert.equal(result.status, 403, JSON.stringify(result));
       assert.equal((await f.call(`/api/agent/recent?key=${f.key}`)).status, 200);
       assert.equal((await f.call(`/api/agent/state?key=${f.key}`)).status, 200);
     } finally { await f.close(); }
@@ -354,7 +358,7 @@ test('模型工具读过的来源在窗口淘汰、跨回合与重启后仍约�
     assert.throws(() => f.h.memoryAPI.append(f.key, 'activeTopic', '保留队列不能清掉预构建来源'), /成员策略/);
     f.h.saveSocialV2State();
     restarted = await bridgeHarness({ config: { architecture: { gateV2: true } }, files: {
-      'state/social-v2.json': fs.readFileSync(`${f.h.temp}/state/social-v2.json`, 'utf8'),
+      ...savedConversationFiles(f.h.temp),
       'state/member-policy.json': policy,
     } });
     assert.throws(() => restarted.memoryAPI.append(f.key, 'activeTopic', '重启不能解除限制'), /成员策略/);
@@ -414,7 +418,7 @@ test('R01-QUOTE chat 引用窗口外正文后清窗重启，HTTP 派生写入仍
     f.h.saveSocialV2State();
     restarted = await bridgeHarness({ config: { architecture: { gateV2: true }, modes: { engine: enabled } },
       savedState: JSON.parse(fs.readFileSync(`${f.h.temp}/state/sessions.json`, 'utf8')),
-      files: { 'state/social-v2.json': fs.readFileSync(`${f.h.temp}/state/social-v2.json`, 'utf8'), 'state/member-policy.json': policy },
+      files: { ...savedConversationFiles(f.h.temp), 'state/member-policy.json': policy },
     });
     restarted.setMode('chat');
     server = restarted.startConsoleServer();
@@ -459,7 +463,7 @@ test('R01-QUOTE reserved2 入站来源随消息落盘，HTTP 读取引用后累�
     assert.deepEqual(message.sourceQqs, ['790', '789']);
     assert.deepEqual(st.modelSourceQqs, ['789', '790']);
     st.recentMessages = [message]; f.h.saveSocialV2State();
-    const saved = JSON.parse(fs.readFileSync(`${f.h.temp}/state/social-v2.json`, 'utf8'));
+    const saved = JSON.parse(fs.readFileSync(`${f.h.temp}/state/windows.json`, 'utf8'));
     assert.deepEqual(saved.conversations[f.key].recentMessages[0].sourceQqs, ['790', '789']);
   } finally { await f.close(); }
 });
@@ -503,7 +507,7 @@ test('恢复缺来源账本的旧 DSH 上下文时拒绝派生写入，退役后
     h.setMode('chat');
     await h.ensureSession('group:456');
     h.saveSocialV2State();
-    const saved = JSON.parse(fs.readFileSync(`${h.temp}/state/social-v2.json`, 'utf8'));
+    const saved = JSON.parse(fs.readFileSync(`${h.temp}/state/windows.json`, 'utf8'));
     delete saved.conversations['group:456'].modelSourceQqs;
     restarted = await bridgeHarness({ config: { architecture: { gateV2: true } },
       savedState: JSON.parse(fs.readFileSync(`${h.temp}/state/sessions.json`, 'utf8')),
@@ -521,7 +525,7 @@ test('底层印象写入仅接受 QQ 或唯一身份别名，历史未解析项�
     const st = f.h.getSocialV2State(f.key);
     st.recentMessages.push({ userId: '789' });
     const { appendMemoryV2 } = createParticipationV2({
-      cfg: f.h.cfg, socialV2: { conversations: new Map([[f.key, st]]) },
+      cfg: f.h.cfg, gateDecide: () => ({ allowed: true, flags: { memory: true } }), socialV2: { conversations: new Map([[f.key, st]]) },
       resolveIdentityAlias: ({ text }) => text === '唯一称呼' ? { qq: '789' } : { ambiguous: true, qqs: ['789', '790'] },
       redactKnownTokensOnly: String, saveSocialV2State() {},
     });
@@ -571,7 +575,7 @@ test('群印象拒绝无成员证据的任意 QQ，身份关闭时仍可用已�
   const key = 'group:456';
   const st = { recentMessages: [{ userId: '789' }], unread: [], memberImpressions: {} };
   const { appendMemoryV2 } = createParticipationV2({
-    cfg: { identity: { enabled: false } }, redactKnownTokensOnly: String, saveSocialV2State() {},
+    cfg: { identity: { enabled: false } }, gateDecide: () => ({ allowed: true, flags: { memory: true } }), redactKnownTokensOnly: String, saveSocialV2State() {},
   });
   assert.throws(() => appendMemoryV2(st, 'memberImpression', '幽灵印象', { target: '999999999' }, key), /未观察到该群成员/);
   assert.doesNotThrow(() => appendMemoryV2(st, 'memberImpression', '已观察成员', { target: '789' }, key));
@@ -599,7 +603,7 @@ test('控制台会话词汇不绕过成员记忆策略，全局人工词汇不�
   assert.equal(appended[0][2].source, 'manual');
 });
 
-test('记忆守卫复查活跃回合来源，不依赖未读保留；关闭灰度保留旧行为', () => {
+test('记忆守卫复查活跃回合来源，不依赖未读保留；旧灰度值不能绕过成员策略', () => {
   const seen = [];
   const b = {
     cfg: { architecture: { gateV2: true } },
@@ -609,8 +613,8 @@ test('记忆守卫复查活跃回合来源，不依赖未读保留；关闭灰�
   assert.throws(() => assertMemoryWriteAllowed(b, 'group:456'), /成员策略/);
   assert.deepEqual(seen, [{ kind: 'group', id: 456, qq: '789' }]);
   b.cfg.architecture.gateV2 = false;
-  assert.doesNotThrow(() => assertMemoryWriteAllowed(b, 'group:456'));
-  assert.equal(seen.length, 1);
+  assert.throws(() => assertMemoryWriteAllowed(b, 'group:456'), /成员策略/);
+  assert.equal(seen.length, 2);
 });
 
 test('媒体与文本及控制台测试发送共用 FIFO，拍一拍也进同一队列', async () => {
@@ -673,7 +677,7 @@ for (const mode of Object.keys(enabled)) test(`${mode} 通用工具令牌在排�
     f.h.setReady(true); await f.h.turnEngine.replay();
     await new Promise((resolve) => setTimeout(resolve, 25));
     const text = f.h.calls.prompts[0].content[0].text;
-    assert.ok(text.includes(`【会话令牌】${current}`));
+    assert.ok(!text.includes(current));
     assert.ok(!text.includes(f.token));
   } finally { await f.close(); }
 });
@@ -737,7 +741,7 @@ for (const on of [false, true]) test(`closed-agent 引擎${on ? '开启' : '关�
     const unrelated = f.h.getSocialV2State('group:456').agentToken;
     assert.equal((await f.call('/api/agent/send/private', { userId: '123', message: '不能借其他会话令牌' }, { 'x-agent-token': unrelated })).status, 403);
     await f.h.deliverPrompt(f.key, '检查工具契约');
-    assert.match(f.h.calls.prompts[0].content[0].text, /调用 QQ 工具.*调用新 Agent API 时必须携带/);
+    assert.ok(!f.h.calls.prompts[0].content[0].text.includes(f.token));
     const source = fs.readFileSync(new URL('../src/mcp-snowluma-safe.js', import.meta.url), 'utf8');
     assert.doesNotMatch(source, /closed-agent 模式不需要/);
   } finally { await f.close(); }
@@ -1001,6 +1005,7 @@ test('C-05 / R-04：分条中途收紧字数仅拒绝超长段、放行后续短
     h.setMode('reserved2');
     const key = 'group:456';
     const st = h.getSocialV2State(key);
+    st.modelSourceQqs = ['999'];
     const delivered = [];
     h.bot.sendGroupMessage = async (_gid, text) => {
       delivered.push(text);

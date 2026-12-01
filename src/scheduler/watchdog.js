@@ -14,7 +14,7 @@ export function createTurnWatchdog(b, { v2TurnStartAt, turnLeaseNoted, sendToolS
     const stalled = [];
     for (const sessionId of new Set([...b.collectors.keys(), ...(b.turnEngine?.activeSessions() ?? [])])) {
       const key = b.reverse.get(sessionId);
-      if (!key || (b.modeForKey(key) === 'closed-agent' && !b.schedulerEnabled?.(key))) continue;
+      if (!key) continue;
       const last = lastEventAt.get(sessionId) ?? v2TurnStartAt.get(sessionId) ?? b.turnEngine?.activeLease(key)?.lastEventAt;
       if (!last || now - last < stallMs) continue;
       // 有在途工具调用（长轮询等待）不算卡死；但最多顺延到 2*leaseMs 上限（§6.4 规则 4）。

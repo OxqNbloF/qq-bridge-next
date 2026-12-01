@@ -19,6 +19,16 @@ export function migrateLegacyConfig(input) {
   const effective = adaptLegacyConfig(input);
   const next = structuredClone(input);
   const changes = [];
+  if (next.architecture?.schedulerV2?.maxConcurrent !== undefined) {
+    next.scheduler = { maxConcurrent: next.architecture.schedulerV2.maxConcurrent, ...next.scheduler };
+  }
+  for (const [parent, key] of [['architecture', 'gateV2'], ['architecture', 'schedulerV2'], ['modes', 'engine']]) {
+    if (next[parent] && Object.hasOwn(next[parent], key)) {
+      delete next[parent][key];
+      changes.push({ from: `${parent}.${key}`, to: null });
+    }
+  }
+  if (next.architecture && !Object.keys(next.architecture).length) delete next.architecture;
   for (const [legacy, parent, key] of CONFIG_ALIASES) {
     if (input[legacy] === undefined) continue;
     next[parent] = { ...next[parent], [key]: effective[legacy] };

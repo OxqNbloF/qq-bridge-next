@@ -44,7 +44,7 @@ export function createTriggersV2(b) {
   // 检查模型要求把已读位置推进到哪儿
   function requestedReadThroughSeqV2(st, body, isAgent) {
     if (!Object.prototype.hasOwnProperty.call(body, 'throughSeq')) {
-      return isAgent && b.cfg?.architecture?.gateV2 ? readThroughSeqV2(st) : null;
+      return isAgent ? readThroughSeqV2(st) : null;
     }
     const seq = body.throughSeq;
     const max = isAgent ? readThroughSeqV2(st) : st.lastUnreadSeq;

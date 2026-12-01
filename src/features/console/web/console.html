@@ -1775,6 +1775,9 @@ button:active:not(:disabled) {
     </section>
 <section class="card span-all" data-page="overview"><h2>系统健康与近期工作</h2><pre id="systemOverview">读取中…</pre></section>
 <section class="card span-all" data-page="scheduler"><h2>队列、定时器与租约</h2><pre id="schedulerOverview">读取中…</pre></section>
+<section class="card span-all" data-page="sessions" data-runtime-editor><h2>会话后端与能力</h2>
+<label>会话 <input data-runtime-key placeholder="group:123456789"></label><button data-runtime-load>读取配置</button>
+<div data-runtime-fields></div><p data-runtime-status class="meta" role="status"></p></section>
 <section class="card span-all" data-page="sessions"><h2>会话模式覆盖</h2><p class="meta">保存后立即按该模式开关生效；删除覆盖恢复类型或全局默认。切换会退役旧会话。</p>
 <label for="overrideKey">会话</label><input id="overrideKey" placeholder="group:123456789">
 <label for="overrideMode">模式</label><select id="overrideMode"><option value="chat">聊天</option><option value="reserved">一代仿真</option><option value="reserved2">二代仿真</option><option value="closed-agent">管理员代理（仅管理员私聊）</option></select>
@@ -1785,7 +1788,10 @@ button:active:not(:disabled) {
 <label for="identityName">显示称呼</label><input id="identityName"><label for="identityAliases">别名（每行一个，含显示称呼最多 8 个）</label><textarea id="identityAliases" rows="3"></textarea>
 <div class="row"><button id="identitySave">保存称呼</button><button id="identityDelete" class="danger">删除此人的本地称呼</button></div><p id="identityMessage" role="status"></p></section>
 <section class="card span-all" data-page="memory"><h2>记忆池与压缩进度</h2><label for="memoryKey">会话</label><input id="memoryKey" placeholder="group:123456789"><button id="memoryLoad">读取记忆池</button><p class="meta">可删除单条轻量或长期记忆；原始聊天记录仍保留。词汇与轻量、长期记忆共用记忆池。</p><div id="longMemoryList"></div><pre id="memoryProgress"></pre></section>
-<section class="card span-all" data-page="settings"><h2>架构开关与迁移</h2><p class="meta">保存后重启生效。旧配置双读，新键优先；迁移先预览，执行前保留完整备份。</p><div id="architectureFlags"></div>
+<section class="card span-all" data-page="settings" data-runtime-editor><h2>全局后端与能力</h2>
+<button data-runtime-load>读取配置</button>
+<div data-runtime-fields></div><p data-runtime-status class="meta" role="status"></p></section>
+<section class="card span-all" data-page="settings"><h2>架构开关与迁移</h2><p class="meta">保存后重启生效。旧配置双读，新键优先；迁移先预览，执行前保留完整备份。</p><label for="schedulerConcurrency">并发回合上限</label><input type="number" id="schedulerConcurrency" min="1" max="64">
 <label for="groupDefaultMode">群默认模式</label><select id="groupDefaultMode"><option value="">跟随全局</option><option value="chat">聊天</option><option value="reserved">一代仿真</option><option value="reserved2">二代仿真</option></select>
 <label for="privateDefaultMode">私聊默认模式</label><select id="privateDefaultMode"><option value="">跟随全局</option><option value="chat">聊天</option><option value="reserved">一代仿真</option><option value="reserved2">二代仿真</option></select>
 <div class="row"><label><input type="checkbox" id="memoryCompressEnabled">长期记忆压缩</label><label><input type="checkbox" id="memoryTermsEnabled">注入词汇记忆</label><label for="memoryTermsMax">词汇注入条数</label><input type="number" id="memoryTermsMax" min="1" max="30" value="8"><label for="memoryLearnerPreset">记忆整理预设</label><input id="memoryLearnerPreset" value="qq-chat"></div>
@@ -3070,7 +3076,7 @@ async function loadGatePolicy() {
       <input data-gate-note value="${esc(entry.note || '')}" aria-label="${esc(entry.qq)} 备注" placeholder="备注">
       <button class="small" data-gate-save>保存</button><button class="small danger" data-gate-delete>删除</button>
     </div>`).join('') : '<div class="empty-state">当前没有成员规则。</div>';
-  gatePolicyMessage(`已加载 ${r.group} · ${r.entries.length} 条 · ${r.updatedAt || '尚未保存'}${r.policyBroken ? ' · 策略文件损坏，当前只读' : ''}${r.gateV2 ? '' : ' · gateV2 未开启，策略暂不生效'}`, !r.policyBroken && r.gateV2);
+  gatePolicyMessage(`已加载 ${r.group} · ${r.entries.length} 条 · ${r.updatedAt || '尚未保存'}${r.policyBroken ? ' · 策略文件损坏，当前只读' : ''}`, !r.policyBroken);
 }
 document.getElementById('gatePolicyLoad').addEventListener('click', loadGatePolicy);
 document.getElementById('gatePolicySave').addEventListener('click', async () => {
@@ -4099,6 +4105,72 @@ document.getElementById('consoleTokenRandom').addEventListener('click', () => ch
 let architectureSettings = null;
 let identityRevision = '';
 let identityPeople = {};
+for (const editor of document.querySelectorAll('[data-runtime-editor]')) {
+  const keyInput = editor.querySelector('[data-runtime-key]');
+  const fields = editor.querySelector('[data-runtime-fields]');
+  const status = editor.querySelector('[data-runtime-status]');
+  let revision = 0;
+  keyInput?.addEventListener('input', () => {
+    revision++;
+    fields.replaceChildren();
+    status.textContent = '';
+  });
+  editor.querySelector('[data-runtime-load]').onclick = async () => {
+    const request = ++revision;
+    const key = keyInput?.value.trim();
+    fields.replaceChildren();
+    if (keyInput && !key) { status.textContent = '请输入会话键'; return; }
+    const query = key ? '?convKey=' + encodeURIComponent(key) : '';
+    status.textContent = '读取中…';
+    try {
+      const [matrix, catalog] = await Promise.all([
+        api('/api/console/capabilities' + query).then(architectureResult),
+        api('/api/console/backends' + query).then(architectureResult),
+      ]);
+      if (revision !== request) return;
+      function selector(title, current, effective, choices) {
+        const row = document.createElement('label');
+        row.className = 'row';
+        row.textContent = title;
+        const select = document.createElement('select');
+        select.add(new Option('跟随上级', ''));
+        for (const [value, label] of choices) select.add(new Option(label, value));
+        select.value = current ?? '';
+        row.append(select, document.createTextNode('当前生效：' + effective));
+        fields.append(row);
+        return select;
+      }
+      const backends = catalog.backends.map(b => [b.id, [b.id, b.healthy ? '在线' : '不可用',
+        b.version, b.restricted == null ? 'restricted 需按会话检查' : b.unsafeOverride ? 'restricted 不安全放行' : b.restricted ? 'restricted 通过' : 'restricted 未通过'].filter(Boolean).join(' · ')]);
+      const backend = selector('后端', matrix.backendOverride, matrix.backend ?? '无', [['none', '无后端'], ...backends]);
+      const modes = ['off', 'script', 'plugin', 'hybrid'].map(value => [value, value]);
+      const controls = Object.entries(matrix.capabilities).map(([id, mode]) =>
+        [id, selector(id, matrix.overrides[id], mode, modes)]);
+      const save = document.createElement('button');
+      save.textContent = '保存并生效';
+      fields.append(save);
+      status.textContent = '当前画像：' + matrix.profile;
+      save.onclick = async () => {
+        const patch = key ? { convKey: key } : {};
+        if (backend.value !== (matrix.backendOverride ?? '')) patch.backend = backend.value || null;
+        patch.capabilities = Object.fromEntries(controls.filter(([id, select]) =>
+          select.value !== (matrix.overrides[id] ?? '')).map(([id, select]) => [id, select.value || null]));
+        save.disabled = true;
+        try {
+          const saved = architectureResult(await api('/api/console/capabilities', 'POST', patch));
+          if (architectureSettings?.revision === saved.previousRevision) architectureSettings.revision = saved.revision;
+          if (request !== revision) return;
+          await editor.querySelector('[data-runtime-load]').onclick();
+          showConsoleToast('后端与能力配置已保存');
+        } catch (error) {
+          if (request === revision) status.textContent = error.message;
+        } finally { save.disabled = false; }
+      };
+    } catch (error) {
+      if (request === revision) status.textContent = error.message;
+    }
+  };
+}
 function architectureResult(result) { if (result.ok === false) throw new Error(result.error || '操作失败'); return result; }
 async function refreshArchitecture(page) {
   try {
@@ -4131,9 +4203,7 @@ async function refreshArchitecture(page) {
       document.getElementById('memoryTermsEnabled').checked = config.memory?.terms?.enabled !== false;
       document.getElementById('memoryTermsMax').value = config.memory?.terms?.injectMax ?? 8;
       document.getElementById('memoryLearnerPreset').value = config.memory?.learnerPreset ?? 'qq-chat';
-      document.getElementById('architectureFlags').innerHTML = `<label><input type="checkbox" data-architecture="gateV2" ${config.architecture.gateV2 ? 'checked' : ''}>成员规则生效</label>`
-        + ['chat','closed-agent','reserved','reserved2'].map(mode => `<label><input type="checkbox" data-engine="${mode}" ${config.modes.engine[mode] ? 'checked' : ''}>${esc(({chat:'聊天','closed-agent':'管理员代理',reserved:'一代仿真',reserved2:'二代仿真'})[mode])} 模式引擎</label>`).join('')
-        + ['chat','closed-agent','reserved','reserved2','shadow'].map(mode => `<label><input type="checkbox" data-scheduler="${mode}" ${config.architecture.schedulerV2?.[mode] ? 'checked' : ''}>${esc(({chat:'聊天','closed-agent':'管理员代理',reserved:'一代仿真',reserved2:'二代仿真',shadow:'影子对照'})[mode])} 调度</label>`).join('');
+      document.getElementById('schedulerConcurrency').value = config.scheduler?.maxConcurrent ?? 4;
       document.getElementById('groupDefaultMode').value = config.modes.defaults.group || '';
       document.getElementById('privateDefaultMode').value = config.modes.defaults.private || '';
       document.getElementById('migrationOutput').textContent = JSON.stringify({ migration: architectureSettings.migration, running: architectureSettings.running, note: '保存后重启生效' }, null, 2);
@@ -4187,12 +4257,9 @@ document.getElementById('longMemoryList').addEventListener('click', async event 
 });
 architectureAction('architectureSave', async () => {
   if (!architectureSettings) return;
-  const architecture = structuredClone(architectureSettings.configured.architecture);
-  architecture.gateV2 = document.querySelector('[data-architecture="gateV2"]').checked;
-  architecture.schedulerV2 = { ...architecture.schedulerV2, ...Object.fromEntries([...document.querySelectorAll('[data-scheduler]')].map(input => [input.dataset.scheduler, input.checked])) };
-  const engine = Object.fromEntries([...document.querySelectorAll('[data-engine]')].map(input => [input.dataset.engine, input.checked]));
+  const scheduler = { maxConcurrent: Number(document.getElementById('schedulerConcurrency').value) };
   const defaults = Object.fromEntries([['group', document.getElementById('groupDefaultMode').value], ['private', document.getElementById('privateDefaultMode').value]].filter(([, value]) => value));
-  architectureResult(await api('/api/console/settings', 'POST', { revision: architectureSettings.revision, architecture, modes: { engine, defaults }, memory: { enabled: document.getElementById('memoryCompressEnabled').checked, terms: { enabled: document.getElementById('memoryTermsEnabled').checked, injectMax: Number(document.getElementById('memoryTermsMax').value) }, learnerPreset: document.getElementById('memoryLearnerPreset').value.trim() }, apply: true }));
+  architectureResult(await api('/api/console/settings', 'POST', { revision: architectureSettings.revision, scheduler, modes: { defaults }, memory: { enabled: document.getElementById('memoryCompressEnabled').checked, terms: { enabled: document.getElementById('memoryTermsEnabled').checked, injectMax: Number(document.getElementById('memoryTermsMax').value) }, learnerPreset: document.getElementById('memoryLearnerPreset').value.trim() }, apply: true }));
   architectureSettings = null; await refreshArchitecture('settings'); showConsoleToast('已保存，重启桥接后生效');
 });
 for (const [id, apply] of [['migrationPreview', false], ['migrationApply', true]]) architectureAction(id, async () => {

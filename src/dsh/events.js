@@ -4,6 +4,7 @@ import { isSendToolName } from '../policy/audit.js';
 import { SENSITIVE_RE } from '../sensitive.js';
 import { createTurnWatchdog } from '../scheduler/watchdog.js';
 import { createTurnLifecycle } from '../scheduler/turn-lifecycle.js';
+import { createDshWebBackend } from '../backends/dsh-web.js';
 
 // 创建 DSH 事件处理模块
 export function createDshEvents(b) {
@@ -130,6 +131,12 @@ export function createDshEvents(b) {
     pendingWakeKeys, wakeConfigUpdatedKeys, markReadCalledKeys, wakeConfigMissCount, dispatch,
   });
   let stallTimer = null;
+  const web = b.backendRuntime?.web ?? createDshWebBackend(b);
+
+  function finishBackendTurn(key, sessionId, ended, sent) {
+    if (sent) sendToolSucceededSessions.add(sessionId);
+    return handleEndedTurn(key, sessionId, ended);
+  }
 
   // 打开 DSH 事件流，每次连接前先刷新权限
   async function* sessionEvents() {
@@ -139,20 +146,18 @@ export function createDshEvents(b) {
     await b.withTimeout(b.refreshPresetList({ requireOnline: true }), b.DSH_CONTROL_TIMEOUT_MS, '恢复会话 preset 校验');
     b.reconcileSessionPolicies();
     for (const sessionId of Object.values(b.state.sessions)) b.api.events.follow(sessionId);
-    yield* b.api.events.mux({});
+    yield* web.frames({});
   }
 
   // 一直连着 DSH 事件流，断了就重连
   async function pumpMux() {
     // 事件流重连退避：DSH 侧流被立刻关闭时（例如版本不兼容，见 issue #34），
     // 固定 3 秒重连会以每分钟 20 行的速度刷屏，真正有用的错误反而被淹没。
-    let retryMs = 3000;
-    let failureStreak = 0;
     if (!stallTimer) {
       stallTimer = b.setInterval(() => { try { checkStalledTurns(); } catch (error) { b.log('卡死回合检查失败:', error?.message ?? error); } }, 30_000);
       stallTimer?.unref?.();
     }
-    for (;;) {
+    while (!b.shutdownRequested) {
       let framesThisStream = 0;
       try {
         b.log('连接 DSH 事件流…');
@@ -363,18 +368,9 @@ export function createDshEvents(b) {
         // 也要清掉长轮询的租约，免得卡住这个聊天
         b.activeWaits.clear();
       }
-      if (framesThisStream > 0) {
-        failureStreak = 0;
-        retryMs = 3000;
-      } else {
-        failureStreak += 1;
-        retryMs = Math.min(30000, retryMs * 2);
-        if (failureStreak === 3) {
-          b.log('⚠️ 连续多次连上 DSH 事件流后一帧都没收到就断开：多半是 DSH 侧事件流协议/版本不匹配'
-            + '（可在 DSH 里核对版本，或查看 issue #34）。已改为指数退避重连，不再每 3 秒刷屏。');
-        }
-      }
-      await b.sleep(retryMs);
+      if (!b.shutdownRequested) await web.reconnect(framesThisStream, () => {
+        b.log('⚠️ DSH 事件流连续三次未收到事件，正在退避重连');
+      });
     }
   }
 
@@ -471,6 +467,6 @@ export function createDshEvents(b) {
   }
 
   // sessionEvents 只有测试夹具从桥接里取（断言事件流内容），一并返回。
-  return { dispatchSessionTask: dispatch,
+  return { dispatchSessionTask: dispatch, finishBackendTurn,
     sendToolSucceededSessions, v2TurnStartAt, toolCallNames, toolCallAt, isSessionTurnBusy, pendingSendToolCalls, pendingWakeKeys, turnLeaseNoted, wakeConfigUpdatedKeys, markReadCalledKeys, wakeConfigMissCount, trackTurnEvent, pumpMux, rebuildInFlightCollector, sessionEvents, dispatchStats, checkStalledTurns };
 }

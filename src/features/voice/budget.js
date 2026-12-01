@@ -5,6 +5,7 @@ import { truncateText } from '../../md-to-plain.js';
 export function createVoiceBudget(b) {
   // 语音发送时间戳，按限流范围记录
   const voiceSendTimes = new Map();
+  const voiceInFlight = new Map();
   /** 语音限流错误；检查不占额度，发出后才记账 */
   class VoiceRateLimitError extends Error {
     // 标记为 429 错误
@@ -18,12 +19,13 @@ export function createVoiceBudget(b) {
   function voiceBudgetCheck(scopeKey, cfgV) {
     const now = Date.now();
     const bucket = voiceSendTimes.get(scopeKey) ?? [];
+    const pending = voiceInFlight.get(scopeKey) ?? 0;
     const inMinute = bucket.filter((t) => now - t < 60000);
     const inHour = bucket.filter((t) => now - t < 3600000);
-    if (cfgV.maxPerMinute > 0 && inMinute.length + 1 > cfgV.maxPerMinute) {
+    if (cfgV.maxPerMinute > 0 && inMinute.length + pending + 1 > cfgV.maxPerMinute) {
       throw new VoiceRateLimitError(`语音发送频率超限（每分钟最多 ${cfgV.maxPerMinute} 条），请稍后再试`);
     }
-    if (cfgV.maxPerHour > 0 && inHour.length + 1 > cfgV.maxPerHour) {
+    if (cfgV.maxPerHour > 0 && inHour.length + pending + 1 > cfgV.maxPerHour) {
       throw new VoiceRateLimitError(`语音发送频率超限（每小时最多 ${cfgV.maxPerHour} 条），请稍后再试`);
     }
   }
@@ -33,6 +35,20 @@ export function createVoiceBudget(b) {
     const bucket = (voiceSendTimes.get(scopeKey) ?? []).filter((t) => at - t < 3600000);
     bucket.push(at);
     voiceSendTimes.set(scopeKey, bucket);
+  }
+
+  async function withVoiceBudget(scopeKey, config, send) {
+    voiceBudgetCheck(scopeKey, config);
+    voiceInFlight.set(scopeKey, (voiceInFlight.get(scopeKey) ?? 0) + 1);
+    try {
+      const result = await send();
+      voiceBudgetCommit(scopeKey);
+      return result;
+    } finally {
+      const remaining = voiceInFlight.get(scopeKey) - 1;
+      if (remaining) voiceInFlight.set(scopeKey, remaining);
+      else voiceInFlight.delete(scopeKey);
+    }
   }
 
   /** 把"我发了语音"写进二代会话的 recentMessages */
@@ -59,5 +75,5 @@ export function createVoiceBudget(b) {
   }
 
   return {
-    voiceSendTimes, voiceBudgetCheck, voiceBudgetCommit, recordVoiceSentV2, VoiceRateLimitError };
+    voiceSendTimes, voiceBudgetCheck, voiceBudgetCommit, withVoiceBudget, recordVoiceSentV2, VoiceRateLimitError };
 }

@@ -114,19 +114,18 @@ function yamlSingleQuote(s) {
   return `'${String(s).replace(/'/g, "''")}'`;
 }
 
-// 桥接管的三个服务名字，可按名字安全增删
+// 桥接管的服务名字，可按名字安全增删（保留 mcp-web-search-safe 以便升级时自动清理旧独立通道）
 const MANAGED_MCP_IDS = ['mcp-snowluma', 'mcp-snowluma-host', 'mcp-web-search-safe'];
 
 // 生成要挂上的 MCP 服务配置段
 function mcpEntries() {
   const node = process.execPath;
   const servers = {
-    'mcp-snowluma': { serverName: 'snowluma', script: path.join(REPO_ROOT, 'src', 'mcp-snowluma-safe.js'), toolCallTimeoutMs: 725000 },
     'mcp-snowluma-host': { serverName: 'snowluma-host', script: path.join(REPO_ROOT, 'src', 'mcp-host-server.js') },
-    'mcp-web-search-safe': { serverName: 'web-search-safe', script: path.join(REPO_ROOT, 'src', 'mcp-web-search-safe.js') },
   };
   let out = '# === qq-bridge MCP BEGIN ===\n';
   out += '# 由 scripts/setup-dsh.mjs 维护；这段区块会被整体替换，请勿手工编辑内部条目。\n';
+  out += '- insert:\n    - id: mcp-snowluma\n      name: qq-agent-presets/session-tools.mjs\n';
   for (const [id, s] of Object.entries(servers)) {
     out += `- insert:\n`;
     out += `    - id: ${id}\n`;
@@ -195,7 +194,7 @@ function patchCordis({ patchFile, original, text, removed }) {
   } finally {
     fs.rmSync(temporary, { force: true });
   }
-  log(`cordis.patch.yml: MCP 条目已同步（清理旧条目 ${removed} 条，写入 ${MANAGED_MCP_IDS.length} 条）`);
+  log(`cordis.patch.yml: MCP 条目已同步（清理旧条目 ${removed} 条，写入 2 条）`);
 }
 
 // 建一个指向本仓库的目录链接；已存在就看指向对不对

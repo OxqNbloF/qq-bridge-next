@@ -1,3 +1,4 @@
+import { savedConversationFiles } from './conversation-state-fixture.mjs';
 // 记忆系统回归（改造 P8；真实 bridge 源码在内存 VM 里跑，不连 QQ/DSH）。
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -18,7 +19,7 @@ const KEY = 'group:456';
 // 记忆池文件放在哪
 const poolFile = (h) => path.join(h.temp, 'state', 'pool', 'items.jsonl');
 // 二代状态文件放在哪
-const socialFile = (h) => path.join(h.temp, 'state', 'social-v2.json');
+const socialFile = (h) => path.join(h.temp, 'state', 'windows.json');
 // 读出记忆池里的所有条目
 const poolItems = (h) => fs.readFileSync(poolFile(h), 'utf8').trim().split('\n').slice(1).map((l) => JSON.parse(l));
 // 取文件编号，用来判断文件有没有被换掉
@@ -50,7 +51,7 @@ await test('旧 social-v2.json 的轻量记忆一次性导入记忆池；json �
     st.memberImpressions['小李'] = { traits: ['夜猫子'], interactionCount: 1, lastSeenAt: now };
     h.saveSocialV2State();
     assert.equal(poolItems(h).filter((it) => it.kind === 'impression').length, 2);
-    carried = { 'state/social-v2.json': fs.readFileSync(socialFile(h), 'utf8'), 'state/pool/items.jsonl': fs.readFileSync(poolFile(h), 'utf8') };
+    carried = { ...savedConversationFiles(h.temp), 'state/pool/items.jsonl': fs.readFileSync(poolFile(h), 'utf8') };
   } finally { await h.close(); }
   const again = await bridgeHarness({ config: { slang: { enabled: false } }, files: carried });
   try {
@@ -127,7 +128,7 @@ await test('轻量记忆段有合计上限', async () => {
   } finally { await h.close(); }
 });
 
-await test('记忆池损坏：照常启动、不覆盖池文件；轻量记忆的副本留在 social-v2.json，重启不丢', async () => {
+await test('记忆池损坏：照常启动、不覆盖池文件；轻量记忆的副本留在 windows.json，重启不丢', async () => {
   const broken = '{"schemaVersion":1}\n{not json\n';
   const h = await bridgeHarness({ config: { slang: { enabled: false } }, files: { 'state/pool/items.jsonl': broken, 'state/social-v2.json': legacy } });
   let carried;
@@ -140,7 +141,7 @@ await test('记忆池损坏：照常启动、不覆盖池文件；轻量记忆�
     const saved = JSON.parse(fs.readFileSync(socialFile(h), 'utf8')).conversations[KEY];
     assert.deepEqual(saved.activeTopics.map((t) => t.text), ['周末爬山', '池坏了也要记住']);
     assert.deepEqual(Object.keys(saved.memberImpressions), ['legacy:小王']);
-    carried = { 'state/pool/items.jsonl': broken, 'state/social-v2.json': fs.readFileSync(socialFile(h), 'utf8') };
+    carried = { 'state/pool/items.jsonl': broken, ...savedConversationFiles(h.temp) };
   } finally { await h.close(); }
   const again = await bridgeHarness({ config: { slang: { enabled: false } }, files: carried });
   try {
@@ -161,7 +162,7 @@ await test('写池失败：这次把副本留在 json；下次写池成功后 js
     const saved = JSON.parse(fs.readFileSync(socialFile(h), 'utf8')).conversations[KEY];
     assert.equal(saved.pendingThoughts.at(-1).text, '写池失败时的新想法', '副本留在 json');
     assert.equal(poolItems(h).filter((it) => it.subtype === 'thought').length, 1, '池里还是旧的');
-    carried = { 'state/pool/items.jsonl': fs.readFileSync(poolFile(h), 'utf8'), 'state/social-v2.json': fs.readFileSync(socialFile(h), 'utf8') };
+    carried = { 'state/pool/items.jsonl': fs.readFileSync(poolFile(h), 'utf8'), ...savedConversationFiles(h.temp) };
     h.memoryPool.replaceKinds = realReplace;
     h.saveSocialV2State();
     assert.equal(poolItems(h).filter((it) => it.subtype === 'thought').length, 2, '恢复后补写进池');
@@ -181,7 +182,7 @@ const memCfg = { allow: { private: ['123'], groups: ['456', '789'] }, archive: {
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 // 往消息记录里塞几条聊天内容
 function seed(h, key, texts) {
-  texts.forEach((text, i) => h.messageArchive.append({ conv_id: key, msg_id: `${key}-m${i + 1}-${Math.random()}`, from: 'user', user_id: 100 + i, nick: `群友${i + 1}`, text }));
+  texts.forEach((text, i) => h.messageArchive.append({ conv_id: key, msg_id: `${key}-m${i + 1}-${Math.random()}`, from: 'user', user_id: 100 + i, nick: text.startsWith('阿杰') ? '阿杰' : `群友${i + 1}`, text }));
 }
 // 跑一次压缩，并用 output 充当侧车会话的模型回复。
 async function compressWith(h, key, output) {
@@ -254,14 +255,14 @@ await test('压缩成功：只收有可查来源的条目，写池后才推进�
     await compressWith2(h);
     const st = h.getSocialV2State(KEY);
     st.recentMessages.push({ sender: '老周', text: '今晚开黑吗', plain: '今晚开黑吗' });
-    assert.match(h.getMemoryContext(KEY, st), /【记得的事】\n- 阿杰：阿杰每晚十点约人开黑/);
+    assert.match(h.getMemoryContext(KEY, st), /【记得的事】[\s\S]*\n- 阿杰：阿杰每晚十点约人开黑/);
     st.recentMessages.push({ sender: '群友1', text: '香山几点集合', plain: '香山几点集合' }, { sender: '群友1', text: '爬香山要带什么', plain: '爬香山要带什么' });
     assert.match(h.getMemoryContext(KEY, st), /【记得的事】\n- 群友1：群友1 周六要去爬香山/);
     assert.ok(fs.existsSync(path.join(h.temp, 'state', 'index', 'group-456.sqlite')), '每会话一个索引文件');
     // 前面几条消息很长（占满检索词上限）时，最新一条的话题仍然检索得到。
     const filler = (n) => Array.from({ length: 60 }, (_, i) => String.fromCodePoint(0x5000 + n * 60 + i)).join('');
     st.recentMessages.push(...[0, 1, 2, 3].map((n) => ({ sender: '路人', text: filler(n), plain: filler(n) })), { sender: '老周', text: '今晚开黑吗', plain: '今晚开黑吗' });
-    assert.match(h.getMemoryContext(KEY, st), /【记得的事】\n- 阿杰：阿杰每晚十点约人开黑/);
+    assert.match(h.getMemoryContext(KEY, st), /【记得的事】[\s\S]*\n- 阿杰：阿杰每晚十点约人开黑/);
     // 没有新消息：不调模型、记到哪的位置不动。
     const prompts = h.calls.prompts.length;
     assert.deepEqual(await h.compressConversation(KEY), { ok: true, written: 0, toSeq: 5 });
@@ -297,7 +298,7 @@ await test('压缩失败不推进游标、可重试；「写了池没推进游�
   } finally { await h.close(); }
 });
 
-await test('两个群交替压缩：学习会话按群各建一个并复用，不是每次换群新建', async () => {
+await test('两个群交替压缩及重启后，每批学习使用独立上下文', async () => {
   const h = await bridgeHarness({ config: memCfg });
   try {
     const used = [];
@@ -306,21 +307,16 @@ await test('两个群交替压缩：学习会话按群各建一个并复用，�
       assert.equal((await compressWith(h, key, '[]')).ok, true);
       used.push(h.calls.prompts.at(-1).sessionId);
     }
-    assert.equal(new Set(used).size, 2, '两个群共用两个学习会话');
-    assert.notEqual(used[0], used[1], '不同群不共用会话（上下文不串）');
-    assert.deepEqual([used[2], used[3], used[4]], [used[0], used[1], used[0]]);
-    // 重启后，暂停的那个会话还能接着用，不会丢
+    assert.equal(new Set(used).size, used.length);
     const sessionFile = path.join(h.temp, 'state', 'memory-session.json');
-    const saved = JSON.parse(fs.readFileSync(sessionFile, 'utf8'));
-    assert.deepEqual(saved.parked, { [OTHER]: used[1] });
     const again = await bridgeHarness({ config: memCfg, files: { 'state/memory-session.json': fs.readFileSync(sessionFile, 'utf8') } });
     try {
       for (const key of [OTHER, KEY]) {
         seed(again, key, ['重启后聊一句', '再聊一句']);
         assert.equal((await compressWith(again, key, '[]')).ok, true);
-        assert.equal(again.calls.prompts.at(-1).sessionId, key === OTHER ? used[1] : used[0], `${key} 复用重启前的学习会话`);
+        assert.equal(again.calls.created.length, key === OTHER ? 1 : 2);
       }
-      assert.equal(again.calls.created.length, 0, '重启后没有新建学习会话');
+      assert.equal(again.calls.created.length, 2);
     } finally { await again.close(); }
   } finally { await h.close(); }
 });

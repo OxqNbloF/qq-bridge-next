@@ -155,7 +155,7 @@ const patchDoc = yaml.load(patch);
 const mcpIds = patchDoc.filter((e) => e?.insert).flatMap((e) => e.insert.map((x) => x.id));
 check('profile patch 含 3 个 MCP 且无重复', mcpIds.length === 3 && new Set(mcpIds).size === 3, mcpIds.join(', '));
 const snowlumaEntry = patchDoc.filter((e) => e?.insert).flatMap((e) => e.insert).find((x) => x.id === 'mcp-snowluma');
-check('mcp-snowluma 带 toolCallTimeoutMs=725000', snowlumaEntry?.config?.toolCallTimeoutMs === 725000);
+check('SnowLuma 由会话插件加载', snowlumaEntry?.name === 'qq-agent-presets/session-tools.mjs');
 check('mcp 路径指向本仓库', mcpIds.every((id) => {
   const e = patchDoc.filter((x) => x?.insert).flatMap((x) => x.insert).find((y) => y.id === id);
   return String(e.config.args[0]).includes('qq-bridge');
@@ -169,7 +169,7 @@ check('qq-mode-console 已 link 进 node_modules', fs.existsSync(path.join(DSH_H
 // ── 3. 仓库配置：模型 ──
 const cfg = JSON.parse(fs.readFileSync(path.join(ROOT, 'config.json'), 'utf8'));
 check('config.json dsh.model = deepseek-flash', cfg.dsh?.model === 'deepseek-flash', `当前 ${cfg.dsh?.model}`);
-const bridgeSrc = fs.readFileSync(path.join(ROOT, 'src/app.js'), 'utf8'); // 组装层（原来的 bridge.js 主体）
+const bridgeSrc = fs.readFileSync(path.join(ROOT, 'src/main.js'), 'utf8'); // 组装层（原来的 bridge.js 主体）
 // 只看可执行代码，忽略注释
 // 按换行切行，CRLF 下行尾的 \r 会让剥注释失效
 // 否则注释剥不掉，会误报
@@ -205,15 +205,15 @@ check('package-lock.json 顶层 version 与 package.json 一致', lockJson.versi
 check('package-lock.json packages[""] version 与 package.json 一致', lockJson.packages?.['']?.version === pkgJson.version, `lock=${lockJson.packages?.['']?.version}`);
 check('qq-mode-console 插件版本与主包一致', pluginPkg.version === pkgJson.version, `plugin=${pluginPkg.version}`);
 check('qq-agent-presets 插件版本与主包一致', presetsPkg.version === pkgJson.version, `plugin=${presetsPkg.version}`);
-for (const f of ['src/mcp-snowluma-safe.js', 'src/mcp-host-server.js', 'src/mcp-web-search-safe.js']) {
-  const m = /new McpServer\(\{[^}]*version:\s*'([^']+)'/.exec(fs.readFileSync(path.join(ROOT, f), 'utf8'));
+for (const f of ['src/surfaces/mcp-bridge.js', 'src/mcp-host-server.js', 'src/mcp-web-search-safe.js']) {
+  const m = /new (?:McpServer|Server)\(\{[^}]*version:\s*'([^']+)'/.exec(fs.readFileSync(path.join(ROOT, f), 'utf8'));
   check(`${f} 的 MCP serverInfo.version 与主包一致`, m?.[1] === pkgJson.version, `声明=${m?.[1]} 主包=${pkgJson.version}`);
 }
 
 // ── 4. 语法检查 ──
 // 受限环境里起子进程会失败，那是环境限制不是语法错
 // 这种情况明确记跳过，免得假失败淹掉真失败
-const SYNTAX_FILES = ['src/bridge.js', 'src/app.js', 'src/dsh-client.js', 'src/mcp-snowluma-safe.js', 'src/mcp-host-server.js', 'src/mcp-web-search-safe.js', 'src/infra/json-extract.js', 'src/self-test.js', 'scripts/setup-dsh.mjs'];
+const SYNTAX_FILES = ['src/bridge.js', 'src/main.js', 'src/dsh-client.js', 'src/mcp-snowluma-safe.js', 'src/mcp-host-server.js', 'src/mcp-web-search-safe.js', 'src/infra/json-extract.js', 'src/self-test.js', 'scripts/setup-dsh.mjs'];
 {
   const probe = spawnSync(process.execPath, ['--check', path.join(ROOT, 'src/dsh-client.js')], { encoding: 'utf8' });
   if (probe.error?.code === 'EPERM') {

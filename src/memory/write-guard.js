@@ -5,7 +5,7 @@ export function assertMemoryWriteAllowed(b, key, { state, targetQq, sourceMessag
   if (sourceMessageIds !== undefined && (!Array.isArray(sourceMessageIds) || sourceMessageIds.length > 50 || sourceMessageIds.some(id => !['string', 'number'].includes(typeof id) || !String(id).trim() || String(id).length > 128))) {
     throw Object.assign(new Error('记忆来源必须是最多 50 个有效消息号'), { statusCode: 400 });
   }
-  if (!b.cfg.architecture?.gateV2) return;
+
   key = canonicalV2Key(key);
   if (!key) throw Object.assign(new Error('会话 key 非法'), { statusCode: 400 });
   const [kind, id] = key.split(':');

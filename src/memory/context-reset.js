@@ -1,4 +1,4 @@
-import fs from 'node:fs';
+import { conversationDocumentPaths, readConversationDocument } from '../store/conversation-documents.js';
 import { canonicalV2Key } from '../policy/access.js';
 
 // 显式清掉目标会话所有混合上下文及派生记忆，不能只遗忘受限 actor。
@@ -14,7 +14,7 @@ export function resetMemoryContext(b, inputKey, { confirm = false } = {}) {
   const save = () => {
     if (b.saveSocialV2State() === false) throw Object.assign(new Error('上下文清理状态保存失败，保持记忆写入冻结'), { statusCode: 503 });
     if (b.SOCIAL_V2_FILE) {
-      const saved = JSON.parse(fs.readFileSync(b.SOCIAL_V2_FILE, 'utf8'))?.conversations?.[key];
+      const saved = readConversationDocument(conversationDocumentPaths(b.SOCIAL_V2_FILE).windows, 'windows').conversations[key];
       if (!saved || Boolean(saved.modelSourcesIncomplete) !== Boolean(state.modelSourcesIncomplete)) {
         throw Object.assign(new Error('上下文清理状态保存失败，保持记忆写入冻结'), { statusCode: 503 });
       }

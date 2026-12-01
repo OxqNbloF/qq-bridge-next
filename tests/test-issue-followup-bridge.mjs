@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import http from 'node:http';
-import { bridgeHarness } from './audit-bridge-harness.mjs';
+import { bridgeHarness, bridgeWithModelHistory } from './audit-bridge-harness.mjs';
 
 const KEY = 'group:456';
 const OWNER = 'private:123';
@@ -12,7 +12,7 @@ const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR
 let failures = 0;
 // 跑一条检查，失败就记一次
 async function test(name, options, run) {
-  const h = await bridgeHarness({ ...options, config: { ...base, ...options.config } });
+  const h = await (options.config?.ignore ? bridgeHarness : bridgeWithModelHistory)({ ...options, config: { ...base, ...options.config } });
   try { await run(h); console.log('PASS', name); }
   catch (error) { failures++; console.error('FAIL', name, error.stack); }
   finally { await h.close(); }
@@ -69,27 +69,38 @@ await test('#114 a successful wake cancels its superseded rate-limit retry', {
   const st = h.getSocialV2State(KEY);
   st.wakeTimes = [Date.now()];
   await h.sendWakePromptV2(KEY, 'timeout');
-  const oldTimer = st.rateLimitRetryTimer;
-  assert.ok(oldTimer);
+  assert.equal(h.turnEngine.stats(KEY).queueDepth, 1);
   st.wakeTimes = [];
-  await h.sendWakePromptV2(KEY, 'admin');
-  assert.equal(st.rateLimitRetryTimer, null);
-  assert.equal(oldTimer._destroyed, true);
+  await h.turnEngine.replay();
+  for (let i = 0; i < 100 && !h.calls.prompts.length; i++) await new Promise(resolve => setTimeout(resolve, 5));
   assert.equal(h.calls.prompts.length, 1);
+  await h.turnEngine.replay();
+  assert.equal(h.turnEngine.stats(KEY).queueDepth, 0);
 });
 
 await test('#109 read receipts cannot discard directed wake requests', {}, async (h) => {
   h.setMode('reserved2');
   const st = h.getSocialV2State(KEY);
   st.unread = [];
-  for (const reason of ['private', 'atMention', 'nameMention', 'poke', 'atMention:fixture']) {
-    st.pendingWakeReasons = [{ reason: 'question', seq: 1 }, { reason, seq: 1 }];
-    assert.equal(h.replayPendingWakeReasonsV2(KEY).action, 'replayed', reason);
-    assert.equal(st.pendingWakeReasons.length, 0, 'stale ordinary wake cannot block the directed item behind it');
-  }
-  for (const reason of ['probability', 'question', 'keyword:fixture']) {
-    st.pendingWakeReasons = [{ reason, seq: 1 }];
-    assert.equal(h.replayPendingWakeReasonsV2(KEY).action, 'skipped', reason);
+  let seq = 0;
+  for (const reason of ['private', 'atMention', 'nameMention', 'poke', 'atMention:fixture', 'probability', 'question', 'keyword:fixture']) {
+    st.lastUnreadSeq = ++seq;
+    st.wakeTimes = [];
+    h.setReady(false);
+    st.unread = [{ seq, userId: '999' }];
+    await h.sendWakePromptV2(KEY, reason);
+    st.unread = [];
+    const count = h.calls.prompts.length;
+    h.setReady(true);
+    await h.turnEngine.replay();
+    await new Promise(resolve => setTimeout(resolve, 20));
+    const directed = seq <= 5;
+    assert.equal(h.calls.prompts.length - count, Number(directed), reason);
+    if (directed) {
+      const sid = h.state.sessions[KEY];
+      h.scheduledTurnEvent(KEY, sid, { type: 'turn/start', data: { turn: String(seq) } });
+      h.settleScheduledTurn(KEY, sid, String(seq));
+    }
   }
 });
 
@@ -101,12 +112,9 @@ await test('#109 a deferred directed wake survives read receipts during the rate
   st.unread = [];
   st.wakeTimes = [Date.now()];
   await h.sendWakePromptV2(KEY, 'atMention');
-  const retry = st.rateLimitRetryTimer;
-  assert.ok(retry);
-  const callback = retry._onTimeout;
-  clearTimeout(retry);
+  assert.equal(h.turnEngine.stats(KEY).queueDepth, 1);
   st.wakeTimes = [];
-  callback();
+  await h.turnEngine.replay();
   for (let attempt = 0; attempt < 50 && !h.calls.prompts.length; attempt++) await new Promise((resolve) => setTimeout(resolve, 1));
   assert.equal(h.calls.prompts.length, 1, 'directed retry must deliver even when unread has been cleared');
 });
@@ -263,7 +271,7 @@ await test('#90 closed-agent owner gets a media token without opening group or m
   h.setMode('closed-agent');
   await h.handleIncoming('private', '123', event('show a sticker', true), h.cfg);
   const token = h.getSocialV2State(OWNER).agentToken;
-  assert.ok(h.calls.prompts.at(-1).content[0].text.includes(token), 'owner prompt must include the token actually required by media tools');
+  assert.ok(!h.calls.prompts.at(-1).content[0].text.includes(token));
   const otherToken = h.getSocialV2State('private:999').agentToken;
   const groupToken = h.getSocialV2State(KEY).agentToken;
   await withServer(h, async (request) => {

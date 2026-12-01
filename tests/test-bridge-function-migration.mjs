@@ -125,7 +125,7 @@ const check = (label, fn) => {
 };
 
 // 组装层搬到了 app.js，两处都不该再有旧函数
-const bridge = read('src/bridge.js') + '\n' + read('src/app.js');
+const bridge = read('src/bridge.js') + '\n' + read('src/main.js');
 for (const [target, names] of Object.entries(MIGRATED)) {
   const source = read(target);
   for (const name of names) {
@@ -154,7 +154,7 @@ check('依赖方向：src/ 不 import scripts/ 或 tests/，无模块 import bri
       const resolved = path.posix.normalize(path.posix.join(path.posix.dirname(file), spec));
       assert.ok(!resolved.startsWith('scripts/') && !resolved.startsWith('tests/'), `${file} → ${spec}`);
       assert.notEqual(resolved, 'src/bridge.js', `${file} 反向 import bridge.js`);
-      if (file !== 'src/bridge.js') assert.notEqual(resolved, 'src/app.js', `${file} 反向 import app.js`);
+      if (!['src/bridge.js', 'src/app.js'].includes(file)) assert.notEqual(resolved, 'src/main.js', `${file} 反向 import app.js`);
     }
   }
 });
@@ -163,7 +163,7 @@ check('bridge.js 只剩进程入口（< 300 行，不含 main 定义）', () => 
   const entry = read('src/bridge.js');
   assert.ok(entry.split('\n').length < 300);
   assert.equal(/function main\b/.test(entry), false);
-  assert.ok(/async function main\b/.test(read('src/app.js')));
+  assert.ok(/async function main\b/.test(read('src/main.js')));
 });
 
 check('依赖方向：infra/ 与 policy/ 只依赖 infra/policy/store 原语或 node 内置', () => {

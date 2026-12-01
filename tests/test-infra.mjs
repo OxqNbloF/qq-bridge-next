@@ -1,3 +1,4 @@
+import { createCapabilityRegistry } from '../src/runtime/capability-registry.js';
 // 测试底层小工具、存储和权限策略。
 // 全程用临时目录和假数据，不连 QQ、不连 DSH，也不改真实文件权限。
 import assert from 'node:assert/strict';
@@ -49,7 +50,7 @@ import { readJsonSafe } from '../src/store/fs-atomic.js';
 import { DEFAULT_SOCIAL_V2_TOOLS, resolveSocialV2Tools } from '../src/policy/tool-defaults.js';
 import { startArchiveRetention, compressCursorFrom } from '../src/store/archive-retention.js';
 import { createMessageArchive } from '../src/store/archive.js';
-import { bridgeHarness } from './audit-bridge-harness.mjs';
+import { bridgeWithModelHistory as bridgeHarness } from './audit-bridge-harness.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 let failures = 0;
@@ -406,7 +407,7 @@ await test('conversations/turns: wake lease expires the busy flag and can be dis
 await test('dsh/deliver: queued prompts for a disallowed conversation all settle and the queue is removed; drain rejects pending items', async () => {
   const d = createDshDeliver({ isSessionAllowedInCurrentMode: () => false });
   const { promptQueues } = d;
-  const results = await Promise.allSettled([d.deliverPrompt('group:1', 'a'), d.deliverPrompt('group:1', 'b')]);
+  const results = await Promise.allSettled([d.deliverPrompt('group:1', 'a', { schedulerTurnId: 'a' }), d.deliverPrompt('group:1', 'b', { schedulerTurnId: 'b' })]);
   assert.deepEqual(results.map((r) => r.status), ['rejected', 'rejected']);
   assert.match(results[0].reason.message, /当前模式不允许会话 group:1/);
   assert.equal(promptQueues.size, 0, '跑空后删除队列');
@@ -455,11 +456,8 @@ await test('dsh/model: nominal model follows live cfg; selectModel is applied on
 
 // ── 工具默认开关 ──
 await test('tool-defaults: every MCP registration flag has a bridge default (single source)', () => {
-  const source = fs.readFileSync(path.join(root, 'src/mcp-snowluma-safe.js'), 'utf8');
-  const block = source.slice(source.indexOf('const TOOL_CONFIG_FLAGS = {'), source.indexOf('};', source.indexOf('const TOOL_CONFIG_FLAGS = {')));
-  const flags = [...block.matchAll(/^\s+qq_\w+: '(\w+)',/gm)].map((m) => m[1]);
-  assert.ok(flags.length >= 30, `解析到 ${flags.length} 个开关`);
-// 没登记的开关默认算开着，这里列出例外，漏登记就会报错
+  const flags = [...createCapabilityRegistry({}).list()].map(entry => entry.action.toolFlag).filter(Boolean);
+  assert.ok(flags.includes('sendVoice') && flags.includes('getUnread'));
   const implicit = [...new Set(flags.filter((flag) => DEFAULT_SOCIAL_V2_TOOLS[flag] === undefined))];
   assert.deepEqual(implicit, ['getGroupMembers']);
   for (const flag of flags) assert.notEqual(resolveSocialV2Tools(undefined)[flag], undefined === DEFAULT_SOCIAL_V2_TOOLS[flag] ? false : undefined);

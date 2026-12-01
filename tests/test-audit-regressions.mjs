@@ -24,7 +24,7 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { bridgeHarness } from './audit-bridge-harness.mjs';
+import { bridgeWithModelHistory as bridgeHarness } from './audit-bridge-harness.mjs';
 import { mdToPlain } from '../src/md-to-plain.js';
 import { extractJsonArray } from '../src/infra/json-extract.js';
 import { sanitizeStickerText } from '../src/sticker-lib.js';
@@ -314,8 +314,10 @@ await test('R21 forward-media 拒绝请求体里凭空编造的媒体引用', as
 
     // 正例：登记过（真被转发工具返回过）之后必须放行
     // 用会被内网检查拦下的地址，确认真的走到下载那步
-    h.rememberForwardMedia(KEY, [{ media: [{ kind: 'image', url: 'http://127.0.0.1/x.png' }] }]);
+    st.recentMessages.push({ userId: '999', forwardIds: ['fixture-forward'] });
+    h.bot.raw = async () => ({ messages: [{ message: [{ type: 'image', data: { url: 'http://127.0.0.1/x.png' } }] }] });
     await withServer(h, async (port) => {
+      assert.equal((await call(port, '/api/agent/forward-message?key=group:456&id=fixture-forward', { token })).status, 200);
       const res = await call(port, '/api/agent/forward-media', {
         method: 'POST', token, body: { key: KEY, media: [{ kind: 'image', url: 'http://127.0.0.1/x.png' }] }
       });
@@ -526,32 +528,11 @@ await test('R26 会话绑定：sessionId 编解码往返 + 跨会话 key 被拒'
   const { StdioClientTransport } = await import('@modelcontextprotocol/sdk/client/stdio.js');
   const entry = fileURLToPath(new URL('../src/mcp-snowluma-safe.js', import.meta.url));
 
-  // 带指定的会话 key 调用一次工具
-  const callWith = async (selfKeyValue, targetKey) => {
-    const transport = new StdioClientTransport({
-      command: process.execPath, args: [entry],
-      env: { ...process.env, QQ_BRIDGE_SELF_KEY: selfKeyValue || '' },
-      stderr: 'ignore'
-    });
-    const client = new Client({ name: 'fixture', version: '1' });
-    await client.connect(transport);
-    try {
-      const r = await client.callTool({ name: 'qq_get_prompt', arguments: { key: targetKey, token: 'fixture' } });
-      return String(r.content?.[0]?.text ?? '');
-    } finally { await client.close(); }
-  };
+  const transport = new StdioClientTransport({ command: process.execPath, args: [entry], env: {}, stderr: 'pipe' });
+  const client = new Client({ name: 'unbound', version: '1' });
+  await assert.rejects(client.connect(transport));
+  await client.close();
 
-  const crossSession = await callWith('group:456', 'group:789');
-  assert.ok(crossSession.includes('该会话不可用'), `绑定 456 时调 789 必须被拒，实得：${crossSession.slice(0, 80)}`);
-  assert.equal(crossSession.includes('fetch failed'), false, '必须在**到达网络层之前**就被拒');
-
-  // 前导零别名不能绕过绑定
-  const zeroPadded = await callWith('group:456', 'group:0456');
-  assert.equal(zeroPadded.includes('该会话不可用'), false, 'group:0456 与 group:456 是同一会话，不应被拒');
-
-  // 没提供会话 key 时保持原行为，不因缺变量就废掉
-  const unbound = await callWith('', 'group:789');
-  assert.equal(unbound.includes('该会话不可用'), false, '未绑定 SELF_KEY 时不应启用这道门');
 });
 
 // R27 桥接要给每个 QQ 会话预分配绑定形状的 id
@@ -690,9 +671,11 @@ await test('R3 命中唤醒限频时安排延后重试，不丢这一枪', async
     const before = h.calls.prompts.length;
     await h.sendWakePromptV2('group:456', 'timeout');
     assert.equal(h.calls.prompts.length, before, '限频期间不得立即投递');
-    assert.ok(st.rateLimitRetryTimer, '必须安排延后重试（直接丢弃会让 timeout 唤醒永久消失）');
-    clearTimeout(st.rateLimitRetryTimer);
-    st.rateLimitRetryTimer = null;
+    assert.equal(h.turnEngine.stats('group:456').queueDepth, 1);
+    st.wakeTimes = [];
+    await h.turnEngine.replay();
+    for (let i = 0; i < 100 && !h.calls.prompts.length; i++) await sleep(5);
+    assert.equal(h.calls.prompts.length, before + 1);
   } finally { await h.close(); }
 });
 
@@ -705,21 +688,17 @@ await test('R4 timeout/replyCheck 类暂存唤醒按定时器语义补发', asyn
     // 模拟回合结束、未读都标读了，队列里还留着到期项
     st.unread = [];
     st.lastUnreadSeq = 1;
-    st.pendingWakeReasons = [{ reason: 'timeout', seq: 1 }, { reason: 'atMention', seq: 1 }];
     st.wakeConfig.infinite = false;
     st.wakeConfig.sleepUntil = new Date(Date.now() - 1000).toISOString();
-
-    const result = h.replayPendingWakeReasonsV2('group:456');
-    assert.equal(result?.action, 'timer', 'timeout 必须走定时器补偿，而不是按未读判断');
-    // 到期定时器补上后，应该马上补一次唤醒
-    for (let i = 0; i < 40 && !h.calls.prompts.length; i += 1) await sleep(25);
-    assert.equal(h.calls.prompts.length, 1, '到期的有限潜水必须补发一次 timeout 唤醒');
+    h.setupSleepTimerV2('group:456');
+    for (let i = 0; i < 100 && !h.calls.prompts.length; i++) await sleep(5);
+    assert.equal(h.calls.prompts.length, 1);
     const text = h.calls.prompts[0].content.map((c) => String(c?.text ?? '')).join('\n');
     assert.match(text, /有限潜水时间已到|睡眠时间已到/);
 
     // 第二条 @ 已标读，但标读不等于回复确认，仍要补
-    const second = h.replayPendingWakeReasonsV2('group:456');
-    assert.equal(second?.action, 'replayed', '已读不代表已回复，积压的点名唤醒必须补发');
+    await h.sendWakePromptV2('group:456', 'atMention');
+    assert.equal(h.turnEngine.stats('group:456').queueDepth, 1);
   } finally { await h.close(); }
 });
 
@@ -811,7 +790,7 @@ await test('R8 wake-config 拒绝未知 triggers 键（不落盘、不回传模�
       });
       assert.equal(valid.status, 200, valid.body);
       assert.equal(st.wakeConfig.triggers.atMention, true, '合法请求中的已知字段仍需生效');
-      const file = JSON.parse(fs.readFileSync(path.join(h.temp, 'state', 'social-v2.json'), 'utf8'));
+      const file = JSON.parse(fs.readFileSync(path.join(h.temp, 'state', 'capabilities', 'wake-presence.json'), 'utf8'));
       assert.equal(file.conversations['group:456'].wakeConfig.triggers.junkKey, undefined, '落盘文件不得含垃圾键');
     });
   } finally { await h.close(); }

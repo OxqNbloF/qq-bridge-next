@@ -7,7 +7,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { bridgeHarness } from './audit-bridge-harness.mjs';
+import { bridgeWithModelHistory as bridgeHarness } from './audit-bridge-harness.mjs';
 
 let failures = 0;
 // 跑一个测试用例，失败就记下来
@@ -67,7 +67,7 @@ const turnWithSeq = (id, text, startSeq, endSeq) => [
 ];
 
 await test('图片先到、文本后到：普通聊天也必须按到达顺序提交（图片解析慢不超车）', async () => {
-  const h = await bridgeHarness({ config: { sendDelayMs: 0 } });
+  const h = await bridgeHarness({ config: { sendDelayMs: 0, socialV2: { wake: { maxWakePerMinute: 0, maxWakePerHour: 0 } } } });
   try {
     attachSession(h);
     let imageStarted;
@@ -95,6 +95,10 @@ await test('图片先到、文本后到：普通聊天也必须按到达顺序�
     await started; /* 图片已进队列，正卡在读媒体内容 */
     const textDelivery = h.handleIncoming('group', '456', textEvent, h.cfg);
     await Promise.all([imageDelivery, textDelivery]);
+    const sid = h.state.sessions[KEY];
+    h.scheduledTurnEvent(KEY, sid, { type: 'turn/start', data: { turn: 'image' } });
+    h.settleScheduledTurn(KEY, sid, 'image');
+    for (let i = 0; i < 100 && h.calls.prompts.length < 2; i++) await sleep(5);
 
     assert.equal(h.calls.prompts.length, 2, '两条消息都应提交');
     const [first, second] = h.calls.prompts;
@@ -133,8 +137,8 @@ await test('#104 prompt 拒绝不外发原始错误：reserved2 保持私密，�
     assert.equal(h.calls.sent.length, 0, 'reserved2 不得自动外发 prompt 拒绝详情');
 
     h.setMode('chat');
-    await h.deliverPrompt(KEY, 'fixture');
-    await h.deliverPrompt(KEY, 'fixture');
+    await h.deliverPrompt(KEY, 'fixture', { sourceQqs: ['999'] });
+    await h.deliverPrompt(KEY, 'fixture', { sourceQqs: ['999'] });
     assert.deepEqual(h.calls.sent.map((m) => m.text), ['⚠️ 暂时无法处理消息，请稍后再试。']);
     assert.ok(!h.calls.sent.some((m) => m.text.includes('private-account-pool-detail')));
   } finally { await h.close(); }

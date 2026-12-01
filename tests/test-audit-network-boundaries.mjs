@@ -27,6 +27,7 @@ try {
 }
 const { isPrivateIp, safeFetch, safeFetchBuffer, validateFetchUrl } = fetchModule;
 const { deepseekSearch } = searchModule;
+const { webSearchCapability: realWebSearch } = await import('../src/capabilities/web-search/index.js');
 
 // 造一个假的网络发送工具，按脚本回应
 function mockTransport(t, scripts) {
@@ -144,8 +145,12 @@ test('MCP web_fetch applies its web-port allowlist on the shared transport', asy
   }
   vm.runInNewContext(source, {
     McpServer, StdioServerTransport: class {}, z, path, process,
-    safeFetch: async (...args) => { calls.push(args); return { body: 'fixture' }; },
-    webSearch: async () => { throw new Error('Unexpected search'); },
+    webSearchCapability: { actions: { fetch: {
+      ...realWebSearch.actions.fetch,
+      execute: (context, input) => realWebSearch.actions.fetch.execute({
+        ...context, fetchPage: async (...args) => { calls.push(args); return { body: 'fixture' }; },
+      }, input),
+    } } },
   });
   await tools.get('web_fetch')({ url: 'https://example.com/' });
   assert.equal(calls.length, 1);

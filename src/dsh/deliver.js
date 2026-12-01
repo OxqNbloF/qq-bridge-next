@@ -1,3 +1,4 @@
+import { usesAgentWake } from '../runtime/profile-resolver.js';
 // QQ 会话到 DSH prompt 的按会话串行投递队列
 import { mdToPlain } from '../md-to-plain.js';
 import { canonicalV2Key } from '../policy/access.js';
@@ -12,7 +13,7 @@ export function createDshDeliver(b) {
   async function deliverPromptNow(key, promptText, opts = {}) {
     if (!b.isSessionAllowedInCurrentMode(key)) throw new Error(`当前模式不允许会话 ${key}`);
     // 出队时复查唤醒：暂停/关闭或模式切换后不调用模型
-    const wakeBlocked = () => (opts.wakeReason || opts.wakeReminder) && (b.modeForKey(key) !== 'reserved2' || b.socialV2.paused || b.cfg.socialV2?.enabled === false);
+    const wakeBlocked = () => (opts.wakeReason || opts.wakeReminder) && (!usesAgentWake(b.cfg, key, b.modeForKey(key)) || b.socialV2.paused || b.cfg.socialV2?.enabled === false);
     // 跳过本次唤醒并释放唤醒租约
     const skipWake = () => {
       b.pendingWakeKeys.delete(key);
@@ -20,6 +21,10 @@ export function createDshDeliver(b) {
       return { ok: true, skipped: true };
     };
     if (wakeBlocked()) return skipWake();
+    if (b.backendRuntime && !b.backendRuntime.isWeb(key)) {
+      if (!opts.schedulerTurnId) return b.schedulePrompt(key, promptText, opts);
+      return b.backendRuntime.deliver(key, promptText, opts);
+    }
     if (!b.dshReady && opts.schedulerTurnId) return { retry: true };
     if (!b.dshReady) {
       const items = b.queued.get(key) ?? [];
@@ -33,7 +38,7 @@ export function createDshDeliver(b) {
     }
     let sessionId;
     try {
-      sessionId = await b.ensureSession(key);
+      sessionId = await (b.backendRuntime?.web.prepareSession(key) ?? b.ensureSession(key));
     } catch (error) {
       if (String(error?.message ?? error).includes('会话创建期间已重置')) {
         if (opts.schedulerTurnId) return { retry: true };
@@ -79,11 +84,10 @@ export function createDshDeliver(b) {
     // 图片读好之后再把这次回复标记成退场
     if (!b.isCurrentSession(key, sessionId)) throw new Error('投递前会话已重置或权限已变化');
     // 统一刷新预构建的令牌行；队列和媒体等待期间可能发生同策略重建。
-    const token = b.socialV2.conversations.get(canonicalV2Key(key) ?? key)?.agentToken;
-    const text = b.withContextPreamble(promptText, key);
-    const content = [{ type: 'text', text: token
-      ? text.replace(/【会话令牌】[ \t]*[a-f0-9]{32,48}\b/g, `【会话令牌】${token}`) : text }, ...imageParts];
-    if (!opts.schedulerTurnId) b.bindShadowTurn?.(key, sessionId);
+    const hints = b.composePromptHints?.(key);
+    if (hints) promptText = `【可用能力】\n${hints}\n\n${promptText}`;
+    const text = b.withContextPreamble(promptText.replace(/^【会话令牌】[^\r\n]*(?:\r?\n|$)/gm, ''), key);
+    const content = [{ type: 'text', text: b.redactKnownTokensOnly(text) }, ...imageParts];
     const cursor = b.deliveryCursors?.get(sessionId);
     if (opts.schedulerTurnId && !b.turnEngine.bind(key, opts.schedulerTurnId, sessionId, Math.max(cursor?.deliveredSeq ?? -1, cursor?.inflightSeq ?? -1))) return { ok: true, skipped: true };
     const silentId = opts.silent ? `${Date.now()}-${Math.random().toString(36).slice(2, 8)}` : null;
@@ -106,7 +110,9 @@ export function createDshDeliver(b) {
       rememberModelSources(b, key, visibleWindow, [
         ...(opts.sourceQqs ?? []), ...(b.turnEngine?.activeRequest(key)?.payload.sourceQqs ?? []),
       ]);
-      accepted = await b.api.sessions.prompt({ sessionId, mode: 'queue', content });
+      if (b.backendRuntime) {
+        for await (const event of b.backendRuntime.web.sendTurn(sessionId, { content })) accepted = event.accepted;
+      } else accepted = await b.api.sessions.prompt({ sessionId, mode: 'queue', content });
     } catch (error) {
       rollbackSilent();
       if (opts.farewell) b.social.exitingSessions.delete(sessionId);
@@ -139,8 +145,7 @@ export function createDshDeliver(b) {
 
   // 每会话串行投递，保证 turn 完成顺序与提交一致
   function deliverPrompt(key, promptText, opts = {}) {
-    if (!opts.schedulerTurnId && b.schedulerEnabled?.(key)) return b.schedulePrompt(key, promptText, opts);
-    if (!opts.schedulerTurnId) b.observeScheduledPrompt?.(key, promptText, opts);
+    if (!opts.schedulerTurnId) return b.schedulePrompt(key, promptText, opts);
     return new Promise((resolve, reject) => {
       let entry = promptQueues.get(key);
       if (!entry) {

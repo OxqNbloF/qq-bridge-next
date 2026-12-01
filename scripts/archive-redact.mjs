@@ -7,11 +7,12 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createMessageArchive } from '../src/store/archive.js';
 import { createMemoryPool } from '../src/store/pool.js';
-import { redactMemoryPool, redactLightMemory, redactActivityLog, redactMemoryMigrationBackups } from '../src/memory/redact.js';
+import { redactMemoryPool, redactConversationFile, redactActivityLog, redactMemoryMigrationBackups } from '../src/memory/redact.js';
 import { removeMemoryView, safeConvName } from '../src/store/views.js';
 import { atomicWriteJson } from '../src/store/fs-atomic.js';
 import { redactIdentityAliases } from '../src/identity/registry.js';
 import { migrateDocument } from '../src/store/schema.js';
+import { conversationDocumentPaths } from '../src/store/conversation-documents.js';
 import { canonicalV2Key } from '../src/policy/access.js';
 
 const args = process.argv.slice(2);
@@ -64,21 +65,9 @@ try {
     cleanup('迁移备份', () => redactMemoryMigrationBackups(stateDir, key, id));
     cleanup('学习侧车', () => fs.rmSync(path.join(stateDir, 'memory-session.json'), { force: true }));
     const removed = cleanup('记忆池', () => redactMemoryPool(pool, key, id)) ?? [];
-    const socialFile = path.join(stateDir, 'social-v2.json');
-    cleanup('会话状态', () => {
-      if (fs.existsSync(socialFile)) {
-        const social = JSON.parse(fs.readFileSync(socialFile, 'utf8'));
-        migrateDocument('social-v2', social);
-        const state = social.conversations?.[key];
-        if (state) {
-          redactLightMemory(state, id);
-          for (const field of ['recentMessages', 'unread']) {
-            if (Array.isArray(state[field])) state[field] = state[field].filter(item => String(item.messageId) !== String(id));
-          }
-          atomicWriteJson(socialFile, social);
-        }
-      }
-    });
+    const { legacy, windows } = conversationDocumentPaths(path.join(stateDir, 'social-v2.json'));
+    cleanup('会话状态', () => redactConversationFile(windows, 'windows', key, id));
+    cleanup('历史会话状态', () => redactConversationFile(legacy, 'social-v2', key, id));
     const identityFile = path.join(stateDir, 'identity.json');
     cleanup('身份状态', () => {
       if (fs.existsSync(identityFile)) {

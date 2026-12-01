@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { bridgeHarness } from './audit-bridge-harness.mjs';
+import { bridgeWithModelHistory as bridgeHarness } from './audit-bridge-harness.mjs';
 import { adaptLegacyConfig, migrateLegacyConfig } from '../src/infra/legacy-config.js';
 import { loadConfig } from '../src/infra/config.js';
 import { lightMemoryToPoolItems } from '../src/memory/light.js';
@@ -138,14 +138,14 @@ test('开关保存先验证，不覆盖未提交配置，不热切换运行中�
   try {
     const settings = (await f.call('/api/console/settings')).body;
     const file = `${f.h.temp}/config.json`, before = fs.readFileSync(file, 'utf8');
-    for (const body of [{ modes: [] }, { modes: { engine: { chat: 'true' } } }, { modes: { defaults: { private: 'closed-agent' } } }]) assert.equal((await f.call('/api/console/settings', { revision: settings.revision, ...body, apply: true })).status, 400);
+    for (const body of [{ modes: [] }, { scheduler: { maxConcurrent: 0 } }, { modes: { defaults: { private: 'closed-agent' } } }]) assert.equal((await f.call('/api/console/settings', { revision: settings.revision, ...body, apply: true })).status, 400);
     assert.equal(fs.readFileSync(file, 'utf8'), before);
-    assert.equal((await f.call('/api/console/settings', { revision: settings.revision, architecture: { gateV2: true }, modes: { engine: { chat: true }, defaults: { group: 'reserved' } }, apply: true })).status, 200);
-    assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).architecture.gateV2, true);
+    assert.equal((await f.call('/api/console/settings', { revision: settings.revision, scheduler: { maxConcurrent: 7 }, modes: { defaults: { group: 'reserved' } }, apply: true })).status, 200);
+    assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).scheduler.maxConcurrent, 7);
     assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).socialV2, undefined);
     assert.ok(JSON.parse(fs.readFileSync(file, 'utf8')).modes.reserved2);
-    assert.equal(f.h.cfg.architecture.gateV2, false);
-    assert.equal(f.h.cfg.modes.engine.chat, false);
+    assert.equal(f.h.cfg.scheduler.maxConcurrent, settings.running.scheduler.maxConcurrent);
+    assert.equal(f.h.cfg.modes.engine, undefined);
   } finally { await f.close(); }
 });
 
@@ -216,11 +216,11 @@ test('设置保留未知配置字段，迁移拒绝覆盖非对象父分组', as
   const f = await boot('chat', { architecture: { futureFlag: true, schedulerV2: { futureMode: false } }, modes: { engine: { futureMode: true } } });
   try {
     const current = (await f.call('/api/console/settings')).body;
-    assert.equal((await f.call('/api/console/settings', { revision: current.revision, architecture: { gateV2: true }, modes: { engine: { chat: true } }, apply: true })).status, 200);
+    assert.equal((await f.call('/api/console/settings', { revision: current.revision, scheduler: { maxConcurrent: 5 }, apply: true })).status, 200);
     const saved = JSON.parse(fs.readFileSync(`${f.h.temp}/config.json`, 'utf8'));
     assert.equal(saved.architecture.futureFlag, true);
-    assert.equal(saved.architecture.schedulerV2.futureMode, false);
-    assert.equal(saved.modes.engine.futureMode, true);
+    assert.equal(saved.architecture.schedulerV2, undefined);
+    assert.equal(saved.modes.engine, undefined);
   } finally { await f.close(); }
 });
 

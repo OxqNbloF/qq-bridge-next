@@ -87,8 +87,9 @@ test('二代只向当前消息唤醒提供单条 noContext 输入，不恢复历
   } finally { await h.close(); }
 });
 
-test('chat：respond=false 不投递，其余照常；开关关闭时策略文件不生效', async () => {
-  const on = await boot(true);
+test('chat：respond=false 不投递，其余照常；旧开关取值不影响策略文件', async () => {
+  for (const legacyFlag of [true, false]) {
+  const on = await boot(legacyFlag);
   try {
     on.setMode('chat');
     for (const id of senders) {
@@ -102,15 +103,7 @@ test('chat：respond=false 不投递，其余照常；开关关闭时策略文�
     for (const id of [101, 103, 105]) assert.ok(!prompts.includes(`msg-${id}`), `${id} 不应投递`);
     assert.deepEqual(archived(on), [101, 104, 105, 999]);
   } finally { await on.close(); }
-
-  const off = await boot(false);
-  try {
-    off.setMode('chat');
-    for (const id of senders) await off.acceptPipelineMessage('group', ev(id, `msg-${id}`), off.cfg);
-    const prompts = JSON.stringify(off.calls.prompts);
-    for (const id of senders) assert.ok(prompts.includes(`msg-${id}`), `${id} 应投递`);
-    assert.deepEqual(archived(off), [...senders].sort());
-  } finally { await off.close(); }
+  }
 });
 
 test('策略文件损坏：群里一律不回应，但不丢归档', async () => {
@@ -133,7 +126,7 @@ test('发送时复查：捕获前已设 respond=false 的私聊对象，AI 回�
       await h.sendToQQ('private:201', 'owner-notice');
       await h.sendToQQ('private:123', 'ai-owner', { ai: true });
       const texts = JSON.stringify(h.calls.sent);
-      assert.equal(texts.includes('ai-reply'), !gateV2, `gateV2=${gateV2}`);
+      assert.equal(texts.includes('ai-reply'), false, `gateV2=${gateV2}`);
       assert.ok(texts.includes('owner-notice') && texts.includes('ai-owner'));
     } finally { await h.close(); }
   }
@@ -272,8 +265,9 @@ test('F-15/N-04/N-05/N-06/N-07/N-09/N-10：门禁剩余边界（无来源拒绝�
   });
   try {
     rateLimited.setMode('chat');
+    rateLimited.getSocialV2State('group:456').modelSourceQqs = ['999'];
     await rateLimited.enqueueOutbound('group:456', { text: '第一条AI', ai: true, channel: 'timeline' });
-    assert.rejects(
+    await assert.rejects(
       () => rateLimited.enqueueOutbound('group:456', { text: '第二条AI', ai: true, channel: 'timeline' }),
       /发送频率超限/,
     );

@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
-import { bridgeHarness } from './audit-bridge-harness.mjs';
+import { bridgeWithModelHistory as bridgeHarness } from './audit-bridge-harness.mjs';
 import { boundedTimerDelay, createAsyncHelpers } from '../src/infra/async.js';
 import { createSchedulerV2 } from '../src/features/social-v2/scheduler.js';
 import { createSocialLoopV1 } from '../src/features/simulation-v1/loop.js';
@@ -28,6 +28,8 @@ function timerFixture(random = 0) {
   const b = {
     cfg: { socialV2: { proactive: {} } },
     currentMode: 'reserved2', modeForKey: () => 'reserved2', socialV2: { paused: false, conversations: new Map([['group:456', st]]) },
+    turnEngine: { stats: () => ({ state: 'idle' }), isBusy: () => false },
+    scheduleWakeTurn: async (_key, _reason, delay) => fakeSetTimeout(() => {}, delay),
     state: { sessions: {} }, pendingWakeKeys: new Set(), promptQueues: new Map(), v2TurnStartAt: new Map(),
     collectors: new Map(), turnLeaseNoted: new Set(), activeWaits: new Map(),
     getSocialV2State: () => st,
@@ -41,7 +43,7 @@ function timerFixture(random = 0) {
   // 一代的 scheduleSocialReply 在 simulation-v1/loop.js
   // 它的 randInt 也用全局 Math.random，上面已经固定
   const loop = createSocialLoopV1({
-    cfg: b.cfg, social: { pendingTimers: new Map() }, log() {}, deliverPrompt: async () => {},
+    cfg: b.cfg, social: { recentMessages: new Map() }, scheduleDelayedPrompt: async (_key, _text, _opts, delay) => fakeSetTimeout(() => {}, delay), log() {}, deliverPrompt: async () => {},
     setTimeout: fakeSetTimeout, clearTimeout() {},
   });
   const { sleep } = createAsyncHelpers({ setTimeout: fakeSetTimeout, clearTimeout() {} });
@@ -100,7 +102,8 @@ const runTimerCases = () => {
     assert.ok(Number.isFinite(latestDelay(h)) && latestDelay(h) >= 1000 && latestDelay(h) <= 3600000);
     const count = h.timers.length;
     h.scheduleWakeV2('group:456', 'atMention');
-    assert.equal(h.timers.length, count, 'a pending wake must be coalesced');
+    assert.equal(h.timers.length, count + 1);
+    assert.equal(latestDelay(h), h.timers[count - 1].ms);
     h.cfg.socialV2.proactive = { checkIntervalMinMs: value, checkIntervalMaxMs: value };
     h.scheduleProactiveCheckV2('group:456');
     assert.ok(Number.isFinite(latestDelay(h)) && latestDelay(h) >= 60000 && latestDelay(h) <= 86400000);
@@ -173,7 +176,7 @@ try {
   h.setMode('reserved2');
   h.setReady(true);
   const st = h.getSocialV2State('group:456');
-  st.recentMessages.push({ forwardIds: ['fixture-top-forward'] });
+  st.recentMessages.push({ userId: 999, forwardIds: ['fixture-top-forward'] });
   h.bot.raw = async (action, { id }) => {
     assert.equal(action, 'get_forward_msg');
     if (id === 'fixture-top-forward') {

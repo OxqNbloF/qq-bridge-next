@@ -179,14 +179,13 @@ try {
   );
   assert.equal(h.memoryPool.query().length, 0);
   await nav("settings");
-  await page.locator('[data-path="architecture.gateV2"]').check();
+  await page.locator('[data-path="scheduler.maxConcurrent"]').fill("7");
   await submit("deploymentForm", "/api/console/settings");
   assert.equal(
-    JSON.parse(fs.readFileSync(`${h.temp}/config.json`, "utf8")).architecture
-      .gateV2,
-    true,
+    JSON.parse(fs.readFileSync(`${h.temp}/config.json`, "utf8")).scheduler.maxConcurrent,
+    7,
   );
-  assert.equal(h.cfg.architecture.gateV2, false);
+  assert.notEqual(h.cfg.scheduler.maxConcurrent, 7);
   console.log("PASS 会话策略、角色、记忆转义删除与重启参数备份");
   const accessBefore = JSON.stringify(h.cfg.allow);
   await page.route("**/api/console/whitelist", (route) =>

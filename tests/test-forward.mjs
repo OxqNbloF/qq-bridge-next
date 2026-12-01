@@ -1,5 +1,6 @@
 // 检查合并转发消息的处理：清洗 id、取内容、截断
 // 用法：node scripts/test-forward.mjs
+import { conversationDocumentPaths, readConversationState } from '../src/store/conversation-documents.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -93,11 +94,11 @@ try {
 
 // 5. 可选：真机检查桥接端点会不会拒绝
 const consoleTokenFile = path.join(ROOT, 'state', 'console-token');
-const socialV2File = path.join(ROOT, 'state', 'social-v2.json');
-if (process.env.QQ_BRIDGE_TEST_LIVE === '1' && fs.existsSync(consoleTokenFile) && fs.existsSync(socialV2File)) {
+const conversationFiles = conversationDocumentPaths(path.join(ROOT, 'state', 'social-v2.json'));
+if (process.env.QQ_BRIDGE_TEST_LIVE === '1' && fs.existsSync(consoleTokenFile) && (fs.existsSync(conversationFiles.windows) || fs.existsSync(conversationFiles.legacy))) {
   try {
     const config = JSON.parse(fs.readFileSync(path.join(ROOT, 'config.json'), 'utf8'));
-    const social = JSON.parse(fs.readFileSync(socialV2File, 'utf8'));
+    const social = readConversationState(conversationFiles);
     // 只挑当前白名单内的会话试，否则会先撞 403
     const allowGroups = new Set((config.allow?.groups ?? []).map(String));
     const allowPrivate = new Set((config.allow?.private ?? []).map(String));

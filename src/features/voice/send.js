@@ -5,8 +5,12 @@ import { describeAudio, resolveAudioProcessing } from '../../send-voice-lib.js';
 // 创建语音发送模块
 export function createVoiceSender(b) {
   /** 底层发语音：可以先检查权限，音量在本地处理 */
-  async function sendVoiceV2(key, filePath, { guard = false, audit = true, audio = null } = {}) {
-    const assertSendAllowed = guard ? b.captureSendGuard(key, { ai: true }) : null;
+  async function sendVoiceV2(key, filePath, { guard = false, audit = true, audio = null, assertCurrent } = {}) {
+    const sendGuard = guard || assertCurrent ? b.captureSendGuard(key, { ai: guard, explicitAllow: !guard }) : null;
+    const assertSendAllowed = sendGuard ? () => {
+      assertCurrent?.();
+      sendGuard();
+    } : null;
     const vc = b.voiceCfg();
     // 这里不查 vc.enabled，否则会连操作者通道一起封死
     if (audit) b.assertOutboundAuditOk(key, `[语音:${path.basename(filePath)}]`);
@@ -90,16 +94,15 @@ export function createVoiceSender(b) {
   }
 
   /** AI 发语音：找文件、限速、发送、记账、读回确认 */
-  async function sendVoiceForV2(key, voiceRef, { label = '', verify = null, readback = false, audio = null } = {}) {
+  async function sendVoiceForV2(key, voiceRef, { label = '', verify = null, readback = false, audio = null, assertCurrent, agentCall = true } = {}) {
     const vc = b.voiceCfg();
     if (!vc.enabled) throw new Error('语音功能已关闭（socialV2.voice.enabled=false）');
     const resolved = b.resolveVoicePathForV2(voiceRef);
     // 先检查音量设置，出错时说人话
     if (audio) resolveAudioProcessing({ volume: audio.volume ?? vc.defaultVolume, normalize: audio.normalize === true, loudness: audio.loudness ?? vc.loudness });
-    b.voiceBudgetCheck(key, vc);
-    const sent = await sendVoiceV2(key, resolved.path, { guard: true, audit: true, audio });
-    b.voiceBudgetCommit(key);
-    b.recordVoiceSentV2(key, sent, label);
+    const sent = await b.withVoiceBudget(key, vc, () =>
+      sendVoiceV2(key, resolved.path, { guard: agentCall, audit: true, audio, assertCurrent }));
+    if (agentCall) b.recordVoiceSentV2(key, sent, label);
     b.log(`[voice] ${key} 已发送语音 ${path.basename(resolved.path)} (${sent.detail}, messageId=${sent.messageId ?? '?'})`);
     b.appendActivity(`${key} [voice] 发送语音 ${path.basename(resolved.path)} (${sent.detail})`);
     let readbackText = null;

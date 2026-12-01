@@ -1,4 +1,5 @@
 // 二代整批审计发送、回合失败通知与统一出站审计
+import { messagingScriptEnabled } from '../../runtime/profile-resolver.js';
 
 // 创建二代发送函数，b 为桥接访问器
 export function createSenderV2(b) {
@@ -6,7 +7,7 @@ export function createSenderV2(b) {
   const turnNoticeTimes = new Map();    // key -> 上次失败通知时间，防刷屏
   // 整批审计后逐条发送二代消息
   function sendMessagesV2(key, messages, delays, replyToMessageId, atUserId = null, tool = messages.length > 1 ? 'sendBurst' : replyToMessageId ? 'reply' : 'sendMessage', options = {}) {
-    return b.enqueueOutbound(key, { ...options, ai: true, channel: 'tool', tool, transport: 'http', rateScope: 'tool',
+    return b.enqueueOutbound(key, { ai: true, channel: 'tool', tool, transport: 'http', rateScope: 'tool', ...options,
       batch: messages.map((text, i) => ({ text, replyTo: i === 0 ? replyToMessageId : null,
         at: i === 0 ? atUserId : null, afterDelay: delays[i] ?? 0 })),
     }).then(result => Object.defineProperty(result.sent, 'quoted', { value: result.quoted }));
@@ -24,8 +25,8 @@ export function createSenderV2(b) {
     } else {
       b.log(`⏹️ 回合被中止 (${key})`);
     }
-    // 二代不转发；其他模式只发固定提示，错误留管理端
-    if (!notify || b.modeForKey(key) === 'reserved2' || b.shouldBlockSilentReply(key)) return false;
+    // 非脚本自动发送模式不转发；其他模式只发固定提示，错误留管理端
+    if (!notify || !messagingScriptEnabled(b.cfg, key, b.modeForKey(key)) || b.shouldBlockSilentReply(key)) return false;
     const now = Date.now();
     if (now - (turnNoticeTimes.get(key) ?? 0) < 5 * 60 * 1000) return false;
     turnNoticeTimes.set(key, now);

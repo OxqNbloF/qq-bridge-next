@@ -1,16 +1,18 @@
+import { usesAgentWake } from '../../runtime/profile-resolver.js';
 // 二代仿真唤醒调度：回复检查、忙判定、合并、定时器
 import { boundedTimerDelay } from '../../infra/async.js';
 import { wakePriority, isDirectedReason, isTimerReason } from '../../scheduler/trigger.js';
 
 // 创建二代唤醒调度器
 export function createSchedulerV2(b) {
+  const enabled = (key) => usesAgentWake(b.cfg, key, b.modeForKey(key));
   const clearTimer = b.clearSchedulerTimer ?? b.clearTimeout;
   const setTimer = (key, slot, run, delay) => b.schedulerSetTimer ? b.schedulerSetTimer(key, slot, run, delay) : b.setTimeout(run, delay);
   function cancelPendingWakeV2(key, st = b.socialV2.conversations.get(key)) {
     const runtime = b.schedulerRuntime?.(key, st) ?? st;
     if (runtime?.pendingWakeTimer) clearTimer(runtime.pendingWakeTimer);
     if (runtime) { runtime.pendingWakeTimer = null; runtime.pendingWakeReason = null; }
-    if (b.schedulerEnabled?.(key)) b.turnEngine.cancelBatches(key);
+    b.turnEngine.cancelBatches(key);
   }
 
   // 取消会话的回复检查定时器
@@ -25,11 +27,11 @@ export function createSchedulerV2(b) {
   // 安排一次回复检查
   function scheduleReplyCheckV2(key) {
     if (b.cfg.socialV2?.enabled === false) return;
-    if (b.socialV2.paused || b.modeForKey(key) !== 'reserved2') return;
+    if (b.socialV2.paused || !enabled(key)) return;
     const st = b.getSocialV2State(key);
     const runtime = b.schedulerRuntime?.(key, st) ?? st;
     // 已有唤醒在排队时不重复安排
-    if (runtime.pendingWakeTimer || runtime.sleepTimer || runtime.replyCheckTimer || (b.schedulerEnabled?.(key) && b.turnEngine.stats(key).state === 'batching')) return;
+    if (runtime.pendingWakeTimer || runtime.sleepTimer || runtime.replyCheckTimer || b.turnEngine.stats(key).state === 'batching') return;
     let delay = boundedTimerDelay(Number(b.cfg.socialV2?.autoReplyCheckMs) || 30000, 30000, 1000);
     const recent = Array.isArray(st.recentMessages) ? st.recentMessages : [];
     const recentSelf = recent.filter((m) => m && m.isSelf && Date.now() - Number(m.time || 0) < 15000);
@@ -48,7 +50,7 @@ export function createSchedulerV2(b) {
   /** 会话此刻忙的原因，仅用于日志 */
   function busyReasonV2(key, st) {
     const runtime = b.schedulerRuntime?.(key, st) ?? st;
-    if (b.schedulerEnabled?.(key) && b.turnEngine.isBusy(key)) return 'turnEngine';
+    if (b.turnEngine.isBusy(key)) return 'turnEngine';
     if (runtime?.pendingWakeTimer) return 'pendingWakeTimer';
     if (b.pendingWakeKeys.has(key)) return 'pendingWakeKey';
     const q = b.promptQueues.get(key);
@@ -66,7 +68,7 @@ export function createSchedulerV2(b) {
   // 判断会话此刻是否忙
   function isConversationBusyV2(key, st) {
     const runtime = b.schedulerRuntime?.(key, st) ?? st;
-    if (b.schedulerEnabled?.(key)) return b.turnEngine.stats(key).state !== 'idle';
+    if (b.turnEngine && b.turnEngine.stats(key).state !== 'idle') return true;
     if (st && runtime.pendingWakeTimer) return true;
     if (b.pendingWakeKeys.has(key)) return true;
     const q = b.promptQueues.get(key);
@@ -92,7 +94,7 @@ export function createSchedulerV2(b) {
 
   // 安排一次唤醒，合并窗口内按优先级合并
   function scheduleWakeV2(key, reason, decision = null) {
-    if (b.cfg.socialV2?.enabled === false) return;
+    if (b.cfg.socialV2?.enabled === false || !enabled(key)) return;
     if (b.socialV2.paused) return;
     if (!b.isSessionAllowedInCurrentMode(key)) {
       b.log(`[reserved2] 跳过计划唤醒 ${key}（${reason}）：会话已不在当前模式允许范围内`);
@@ -100,50 +102,10 @@ export function createSchedulerV2(b) {
     }
     const st = b.getSocialV2State(key);
     const runtime = b.schedulerRuntime?.(key, st) ?? st;
-    b.observeWakeCandidate?.(key, reason, boundedTimerDelay(Number(st.wakeConfig?.batchWindowMs) || 8000, 8000, 1000, 3600000), decision);
-    if (b.schedulerEnabled?.(key)) {
-      cancelReplyCheckV2(key);
-      if (runtime.sleepTimer) { clearTimer(runtime.sleepTimer); runtime.sleepTimer = null; }
-      const batchMs = boundedTimerDelay(Number(st.wakeConfig?.batchWindowMs) || 8000, 8000, 1000, 3600000);
-      void b.scheduleWakeTurn(key, reason, batchMs, decision).catch((error) => b.log(`[scheduler] 唤醒调度失败 ${key}:`, error?.message ?? error));
-      return;
-    }
-    if (runtime.pendingWakeTimer) {
-      // 合并窗口内按优先级升级最终原因
-      const cur = runtime.pendingWakeReason || reason;
-      if (wakePriorityV2(reason) > wakePriorityV2(cur)) {
-        runtime.pendingWakeReason = reason;
-        b.log(`[reserved2] 合并窗口内升级唤醒原因 ${key}: ${cur} -> ${reason}`);
-      }
-      return;
-    }
-    if (isConversationBusyV2(key, st)) {
-      if (!Array.isArray(runtime.pendingWakeReasons)) runtime.pendingWakeReasons = [];
-      const seq = st.lastUnreadSeq || 0;
-      if (!runtime.pendingWakeReasons.some((r) => r && r.reason === reason && r.seq === seq)) {
-        runtime.pendingWakeReasons.push({ reason, seq });
-        // 有界队列：最多保留 20 条
-        if (runtime.pendingWakeReasons.length > 20) runtime.pendingWakeReasons.splice(0, runtime.pendingWakeReasons.length - 20);
-      }
-      b.log(`[reserved2] 会话繁忙，暂存唤醒原因 ${key}（${reason}@seq${seq}，原因=${busyReasonV2(key, st)}）`);
-      return;
-    }
-    cancelReplyCheckV2(key); // 真实唤醒已接管，取消普通回复检查
-    if (runtime.sleepTimer) {
-      clearTimer(runtime.sleepTimer);
-      runtime.sleepTimer = null;
-    }
-    runtime.pendingWakeReason = reason;
+    cancelReplyCheckV2(key);
+    if (runtime.sleepTimer) { clearTimer(runtime.sleepTimer); runtime.sleepTimer = null; }
     const batchMs = boundedTimerDelay(Number(st.wakeConfig?.batchWindowMs) || 8000, 8000, 1000, 3600000);
-    runtime.pendingWakeTimer = setTimer(key, 'pendingWakeTimer', () => {
-      runtime.pendingWakeTimer = null;
-      const finalReason = runtime.pendingWakeReason || reason;
-      runtime.pendingWakeReason = null;
-      void b.sendWakePromptV2(key, finalReason).catch((error) => b.log(`[reserved2] 计划唤醒异常 ${key}:`, error?.message ?? error));
-    }, batchMs);
-    // unref 定时器，不阻止进程退出
-    runtime.pendingWakeTimer.unref?.();
-    b.log(`[reserved2] 计划唤醒 ${key}（${reason}），${Math.round(batchMs / 1000)}s 后发送`);
+    void b.scheduleWakeTurn(key, reason, batchMs, decision).catch((error) => b.log(`[scheduler] 唤醒调度失败 ${key}:`, error?.message ?? error));
   }
 
   /**
@@ -151,43 +113,12 @@ export function createSchedulerV2(b) {
    * 定时器类不看未读，否则到点唤醒会被吞掉
    */
   function replayPendingWakeReasonsV2(key) {
-    if (b.schedulerEnabled?.(key)) { void b.turnEngine.replay(); return null; }
-    const st = b.getSocialV2State(key);
-    const runtime = b.schedulerRuntime?.(key, st) ?? st;
-    if (!Array.isArray(runtime.pendingWakeReasons) || !runtime.pendingWakeReasons.length) return null;
-    const item = runtime.pendingWakeReasons.shift();
-    if (!item || typeof item !== 'object') return runtime.pendingWakeReasons.length ? replayPendingWakeReasonsV2(key) : null;
-    if (isTimerWakeReason(item.reason)) {
-      if (item.reason === 'timeout') {
-        b.log(`[reserved2] ${key} 补收繁忙期间到期的潜水定时器`);
-        setupSleepTimerV2(key);
-      } else if (item.reason === 'replyCheck') {
-        b.log(`[reserved2] ${key} 补排繁忙期间的回复检查`);
-        scheduleReplyCheckV2(key);
-      } else if (item.reason === 'proactiveCheck') {
-        // 主动机会会周期重排，错过一次可接受
-        b.log(`[reserved2] ${key} 繁忙期间的主动机会已过期，跳过补发`);
-      } else {
-        b.log(`[reserved2] ${key} 补发繁忙期间积压的唤醒：${item.reason}`);
-        scheduleWakeV2(key, item.reason);
-      }
-      return { reason: item.reason, action: 'timer' };
-    }
-    const stillRelevant = Array.isArray(st.unread) && st.unread.some((m) => m && Number(m.seq) >= Number(item.seq));
-    const directed = isDirectedWakeReason(item.reason);
-    if (stillRelevant || directed) {
-      b.log(`[reserved2] ${key} 补发繁忙期间积压的唤醒：${item.reason}@seq${item.seq}`);
-      scheduleWakeV2(key, item.reason);
-      return { reason: item.reason, action: 'replayed' };
-    }
-    b.log(`[reserved2] ${key} 繁忙期间唤醒 ${item.reason}@seq${item.seq} 已被当前回合处理，跳过补发`);
-    if (runtime.pendingWakeReasons.length) return replayPendingWakeReasonsV2(key);
-    return { reason: item.reason, action: 'skipped' };
+    void b.turnEngine.replay();
   }
 
   // 按 sleepUntil 设置有限睡眠定时器
   function setupSleepTimerV2(key) {
-    if (b.cfg.socialV2?.enabled === false) return;
+    if (b.cfg.socialV2?.enabled === false || !enabled(key)) return;
     if (!b.isSessionAllowedInCurrentMode(key)) return;
     const st = b.getSocialV2State(key);
     const runtime = b.schedulerRuntime?.(key, st) ?? st;
@@ -207,16 +138,6 @@ export function createSchedulerV2(b) {
       return;
     }
     // 超长定时器分 100 秒小步续期，防溢出和时钟跳变
-    const MAX_TIMEOUT_MS = 100009;
-    if (delay > MAX_TIMEOUT_MS && !b.schedulerEnabled?.(key)) {
-      runtime.sleepTimer = setTimer(key, 'sleepTimer', () => {
-        runtime.sleepTimer = null;
-        setupSleepTimerV2(key);
-      }, MAX_TIMEOUT_MS);
-      runtime.sleepTimer.unref?.();
-      b.log(`[reserved2] 设置远未来有限潜水定时器 ${key}，首段 ${Math.round(MAX_TIMEOUT_MS / 1000)} 秒后续期`);
-      return;
-    }
     runtime.sleepTimer = setTimer(key, 'sleepTimer', () => {
       runtime.sleepTimer = null;
       void b.sendWakePromptV2(key, 'timeout').catch((error) => b.log(`[reserved2] 睡眠到期唤醒异常 ${key}:`, error?.message ?? error));
@@ -237,7 +158,7 @@ export function createSchedulerV2(b) {
   // 安排下一次主动机会检查
   function scheduleProactiveCheckV2(key) {
     if (b.cfg.socialV2?.proactive?.enabled === false) return;
-    if (b.socialV2.paused || b.modeForKey(key) !== 'reserved2') return;
+    if (b.socialV2.paused || !enabled(key)) return;
     if (!b.isSessionAllowedInCurrentMode(key)) return;
     const st = b.getSocialV2State(key);
     const runtime = b.schedulerRuntime?.(key, st) ?? st;

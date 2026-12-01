@@ -128,7 +128,7 @@ export function createParticipationV2(b) {
       target = String(resolved.qq);
     }
     if (key) assertMemoryWriteAllowed(b, key, { state: st, targetQq: target, sourceMessageIds: extra.sourceMessageIds });
-    else if (b.cfg?.architecture?.gateV2) throw Object.assign(new Error('无法确认记忆所属会话'), { statusCode: 403 });
+    else throw Object.assign(new Error('无法确认记忆所属会话'), { statusCode: 403 });
     if (target && key?.startsWith('group:')) {
       const people = b.identitySnapshot?.()?.people;
       const person = people && Object.hasOwn(people, target) ? people[target] : null;

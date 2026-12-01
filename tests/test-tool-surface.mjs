@@ -166,33 +166,16 @@ await test('WS 挂了，群成员查询仍然可用（HTTP 兜底）', async () 
   }, {}, { SnowLumaWebSocketClient: WsDownBot, fetch: fetchStub });
 });
 
-// ── 3. 检查源码：注册时按模式筛工具 ──
-await test('旧只读工具按启动模式注册，v2 群成员工具不依赖 closed-agent', async () => {
-  const src = fs.readFileSync(path.join(ROOT, 'src/mcp-snowluma-safe.js'), 'utf8');
-  assert.match(src, /registerLegacyReadTools/, '必须有按模式决定的注册开关');
-  assert.match(src, /mode === '' \|\| bootBridgeMode === 'closed-agent'|bootBridgeMode === '' \|\| bootBridgeMode === 'closed-agent'/,
-    '只在 closed-agent（或探测失败）时注册旧只读工具');
-  // qq_list_groups / qq_get_group_history 必须包在开关里
-  for (const name of ['qq_list_groups', 'qq_get_group_history']) {
-    const at = src.indexOf(`'${name}'`);
-    assert.ok(at > 0, `${name} 应当仍存在（closed-agent 下要能用）`);
-    const guarded = src.lastIndexOf('if (registerLegacyReadTools) {', at);
-    assert.ok(guarded > 0, `${name} 必须被 if (registerLegacyReadTools) 包住`);
-    const between = src.slice(guarded, at);
-    assert.ok(!between.includes('}\n\n//'), `${name} 与开关之间不能夹着别的注册块`);
-  }
-  // qq_get_group_members 必须是 v2 形态（带 key+token），且不在开关里
-  const membersAt = src.indexOf("'qq_get_group_members'");
-  assert.ok(membersAt > 0);
-  const membersBlock = src.slice(membersAt, membersAt + 900);
-  assert.match(membersBlock, /key: z\.string\(\)/, 'v2 形态必须有 key');
-  assert.match(membersBlock, /token: z\.string\(\)/, 'v2 形态必须有 token');
-  assert.doesNotMatch(membersBlock, /groupId: z\./, '不应再接受裸 groupId');
-  assert.ok(src.lastIndexOf('if (registerLegacyReadTools) {', membersAt) < src.indexOf("'qq_list_groups'"),
-    'qq_get_group_members 不能落在旧只读工具的注册开关里');
-  // 工具开关要登记，否则控制台关不掉
-  assert.match(src, /qq_get_group_members: 'getGroupMembers'/, '工具开关要登记 getGroupMembers');
+await test('会话清单公开本会话成员查询，隐藏跨群历史', async () => {
+  const { capabilityClient } = await import('./capability-client-fixture.mjs');
+  const f = await capabilityClient();
+  try {
+    const { tools } = await f.client.listTools();
+    const members = tools.find(tool => tool.name === 'qq_get_group_members');
+    assert.ok(members);
+    for (const key of ['token', 'key', 'groupId']) assert.ok(!Object.hasOwn(members.inputSchema.properties, key));
+    assert.ok(!tools.some(tool => ['qq_list_groups', 'qq_get_group_history'].includes(tool.name)));
+  } finally { await f.close(); }
 });
-
 console.log(`\n${failures ? 'FAILED' : 'ALL PASS'}  tests=${tests} failures=${failures}`);
 if (failures) process.exit(1);

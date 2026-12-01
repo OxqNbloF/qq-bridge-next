@@ -50,7 +50,7 @@ export function createDshWatch(b) {
         b.dshReady = true;
         b.lastMode = b.currentMode;
         b.log(`DSH 已就绪（模式: ${b.currentMode}）`);
-        if (b.currentMode === 'reserved2' || b.cfg.modes?.engine?.reserved2 === true) {
+        {
           // 等确定是二代仿真模式再恢复睡眠定时器
           // 不然在别的模式下设的定时器会被忽略
           for (const key of b.socialV2.conversations.keys()) {
@@ -65,17 +65,6 @@ export function createDshWatch(b) {
         try { b.restorePendingCompensations?.(); } catch (error) { b.log('撤权补偿恢复异常:', error?.message ?? error); }
 
       } else if (b.currentMode !== b.lastMode) {
-        const mixedModes = Object.values(b.cfg.modes?.engine ?? {}).some(Boolean);
-        if (!mixedModes) b.cancelAllScheduledTurns?.('mode-changed');
-        if (!mixedModes && b.lastMode === 'reserved' && b.currentMode !== 'reserved') {
-          b.cleanupSocialForModeChange();
-          b.log('桥接模式已离开一代仿真模式，清理社交状态');
-        }
-        if (!mixedModes && b.lastMode === 'reserved2' && b.currentMode !== 'reserved2') {
-          b.clearAllSocialV2Timers();
-          b.drainAllPromptQueues('模式切换，已取消排队中的投递');
-          b.log('桥接模式已离开二代仿真模式，清理 reserved2 定时器与排队投递');
-        }
         if (b.currentMode === 'reserved2' && b.lastMode !== 'reserved2') {
           for (const key of b.socialV2.conversations.keys()) {
             if (b.modeForKey(key) !== 'reserved2') continue;

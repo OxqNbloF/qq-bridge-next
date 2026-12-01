@@ -1789,8 +1789,6 @@
         maxPerMinute: "每分钟上限",
         maxPerHour: "每小时上限",
         maxRemarkChars: "备注长度上限",
-        gateV2: "二代门禁",
-        schedulerV2: "二代调度器",
         maxConcurrent: "最大并发会话",
         chat: "对话引擎",
         reserved: "一代仿真引擎",
@@ -2176,20 +2174,7 @@
         }
         deployment = settings;
         const editable = {
-          architecture: {
-            ...settings.running?.architecture,
-            ...settings.configured?.architecture,
-            schedulerV2: {
-              ...settings.running?.architecture?.schedulerV2,
-              ...settings.configured?.architecture?.schedulerV2,
-            },
-          },
-          modes: {
-            engine: {
-              ...settings.running?.modes?.engine,
-              ...settings.configured?.modes?.engine,
-            },
-          },
+          scheduler: settings.configured?.scheduler ?? settings.running?.scheduler,
           memory: {
             enabled:
               settings.configured?.memory?.enabled ??

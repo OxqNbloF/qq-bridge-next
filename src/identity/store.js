@@ -228,7 +228,7 @@ export function createIdentityStore(b) {
       const renderLabel = (value) => b.sanitizeUntrustedText(value).replace(/[（）；：]/g, '·');
       return Object.values(doc.people)
         .flatMap((person) => {
-          if (b.cfg?.architecture?.gateV2 === true && b.gateDecide) {
+          if (b.gateDecide) {
             const decision = b.gateDecide({ kind: 'group', id: Number(group), qq: person.qq });
             if (!decision.allowed || !decision.flags.context) return [];
           }

@@ -87,7 +87,7 @@ try {
   // 重置状态要走统一入口，存盘时要带上版本号
   const reset = await call('POST', '/api/console/scheduler/reset', { body: {} });
   assert.equal(reset.status, 200, JSON.stringify(reset.json));
-  const saved = JSON.parse(fs.readFileSync(path.join(h.temp, 'state', 'social-v2.json'), 'utf8'));
+  const saved = JSON.parse(fs.readFileSync(path.join(h.temp, 'state', 'capabilities', 'wake-presence.json'), 'utf8'));
   assert.ok(Number.isInteger(saved.schemaVersion) && saved.paused === false, JSON.stringify(saved));
   assert.deepEqual(saved.conversations, {});
   console.log('PASS 二代状态重置经 store 写入口落盘（带 schemaVersion）');

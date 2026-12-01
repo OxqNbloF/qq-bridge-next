@@ -53,6 +53,23 @@ try {
   await save('overrideDelete', '/api/console/conversations/delete');
   assert.equal(h.modeForKey('group:456'), 'chat');
   console.log('PASS 会话模式覆盖保存与恢复默认');
+  for (const [view, capabilityMode] of [['settings', 'hybrid'], ['sessions', 'plugin']]) {
+    await navigate(view);
+    const editor = page.locator(`[data-runtime-editor][data-page="${view}"]`);
+    if (view === 'sessions') await editor.locator('[data-runtime-key]').fill('group:456');
+    await editor.getByRole('button', { name: '读取配置' }).click();
+    await editor.getByLabel(/^sticker/).selectOption(capabilityMode);
+    await editor.getByLabel(/^后端/).selectOption(view === 'sessions' ? 'dsh-web' : 'none');
+    const [response] = await Promise.all([
+      page.waitForResponse(res => res.url().endsWith('/api/console/capabilities') && res.request().method() === 'POST'),
+      editor.getByRole('button', { name: '保存并生效' }).click(),
+    ]);
+    const data = await response.json();
+    assert.equal(response.status(), 200, JSON.stringify(data));
+    assert.equal(data.capabilities.sticker, capabilityMode);
+    assert.equal(data.backend, view === 'sessions' ? 'dsh-web' : null);
+  }
+  console.log('PASS 全局与会话后端、能力覆盖热切换');
   await navigate('identity');
   await page.locator('#identityQq').fill('999');
   await page.locator('#identityGroup').fill('456');
@@ -72,11 +89,11 @@ try {
   assert.equal(h.memoryPool.query()[0].id, 'test-other');
   console.log('PASS 记忆删除、会话隔离与输出转义');
   await navigate('settings');
-  await page.waitForSelector('[data-architecture="gateV2"]');
-  await page.locator('[data-architecture="gateV2"]').check();
+  await page.waitForSelector('#schedulerConcurrency');
+  await page.locator('#schedulerConcurrency').fill('7');
   await save('architectureSave', '/api/console/settings');
-  assert.equal(JSON.parse(fs.readFileSync(`${h.temp}/config.json`, 'utf8')).architecture.gateV2, true);
-  assert.equal(h.cfg.architecture.gateV2, false);
+  assert.equal(JSON.parse(fs.readFileSync(`${h.temp}/config.json`, 'utf8')).scheduler.maxConcurrent, 7);
+  assert.notEqual(h.cfg.scheduler.maxConcurrent, 7);
   const before = fs.readFileSync(`${h.temp}/config.json`, 'utf8');
   await save('migrationPreview', '/api/console/migration');
   assert.equal(fs.readFileSync(`${h.temp}/config.json`, 'utf8'), before);

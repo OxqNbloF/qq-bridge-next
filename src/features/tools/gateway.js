@@ -1,8 +1,16 @@
+import { capabilityModeAllows } from '../../runtime/profile-resolver.js';
 import { canonicalV2Key } from '../../policy/access.js';
 import { assertMemoryWriteAllowed } from '../../memory/write-guard.js';
 
-import { TOOL_ROUTES, assertToolMemberAllowed } from '../../gate/tool.js';
-export { TOOL_ROUTES } from '../../gate/tool.js';
+import { assertToolMemberAllowed } from '../../gate/tool.js';
+import { CAPABILITY_TOOL_ROUTES } from '../../runtime/capability-registry.js';
+
+export const TOOL_ROUTES = Object.freeze({
+  ...Object.fromEntries(Object.entries(CAPABILITY_TOOL_ROUTES).map(([route, { rule }]) => [route, rule])),
+  'GET /api/agent/status': ['read', undefined, 'session'],
+  'POST /api/agent/check-send': ['send', undefined, 'respond'],
+  'POST /api/agent/authorize/read': ['read', undefined, 'session'],
+});
 
 export function createToolGateway(b) {
   async function authorizeToolRequest({ req, url, readBody, sendJson, tokenState }) {
@@ -13,12 +21,16 @@ export function createToolGateway(b) {
     if (url.pathname === '/api/agent/status' && !tokenState && req.headers['x-agent-token'] === undefined) return true; // 控制台令牌已在外层校验。
     if (!tokenState) return reject('智能体调用必须携带有效的会话令牌');
     const key = tokenState[0];
+    if (b.backendRuntime && !b.backendRuntime.isWeb(key)) return reject('会话已失效或不在允许范围内');
     const mode = b.modeForKey(key);
     const policy = b.modeAdapterForKey(key)?.toolPolicy;
     if (!policy || !b.isSessionAllowedInCurrentMode(key)) return reject('会话已失效或不在允许范围内');
     const body = req.method === 'GET' ? {} : await readBody();
     const flag = url.pathname === '/api/agent/check-send' && ['sendGroup', 'sendPrivate', 'reply'].includes(body.tool) ? body.tool : rule[1];
-    if (url.pathname === '/api/agent/check-send' && !flag) return reject('未知发送工具');
+    if (url.pathname === '/api/agent/check-send') {
+      if (!flag) return reject('未知发送工具');
+      if (!capabilityModeAllows(b.cfg, key, mode, 'messaging', 'agent')) return reject('当前会话未启用该调用方式');
+    }
     if (!policy.groups.includes(rule[0]) || policy.deny.includes(flag)) return reject('当前模式不允许该工具');
     if (flag && !b.v2ToolEnabled(flag)) return reject(`工具未启用：${flag}`);
     if (mode === 'reserved2' && (b.socialV2.paused || b.cfg.socialV2?.enabled === false)) return reject('二代 AI 已暂停或关闭');

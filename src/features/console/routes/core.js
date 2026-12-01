@@ -86,17 +86,6 @@ export function createConsoleCoreRoutes(b) {
       } catch (error) {
         b.log(`控制台：模式写穿 DSH 设置失败（${error?.message ?? error}）；本次仅写本地，下次 DSH 轮询会覆盖回滚`);
       }
-      const mixedModes = Object.values(b.cfg.modes?.engine ?? {}).some(Boolean);
-      // 用整理后的名字比，模式其实没变就别清定时器
-      if (!mixedModes && b.currentMode === 'reserved' && requestedMode !== 'reserved') {
-        b.cleanupSocialForModeChange();
-        b.log('控制台：模式离开一代仿真模式，清理社交状态');
-      }
-      if (!mixedModes && b.currentMode === 'reserved2' && requestedMode !== 'reserved2') {
-        b.clearAllSocialV2Timers();
-        b.drainAllPromptQueues('模式切换，已取消排队中的投递');
-        b.log('控制台：模式离开二代仿真模式，清理 reserved2 定时器与排队投递');
-      }
       b.currentMode = requestedMode;
       b.lastMode = requestedMode;
       b.reconcileSessionPolicies();

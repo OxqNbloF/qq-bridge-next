@@ -112,3 +112,20 @@ export function handleFavicon({ req, res, url }) {
   }
   return false;
 }
+
+// 按参数化路由模板匹配 pathname 并提取非空路径参数
+export function matchParamRoute(pattern, pathname) {
+  const expected = pattern.split('/');
+  const actual = pathname.split('/');
+  if (expected.length !== actual.length) return null;
+  const params = {};
+  for (let i = 0; i < expected.length; i++) {
+    if (expected[i].startsWith(':')) {
+      if (!actual[i]) return null;
+      params[expected[i].slice(1)] = actual[i];
+    } else if (expected[i] !== actual[i]) {
+      return null;
+    }
+  }
+  return params;
+}

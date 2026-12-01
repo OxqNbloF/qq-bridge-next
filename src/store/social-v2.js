@@ -6,8 +6,7 @@ import { sanitizeForwardId } from '../forward.js';
 import { sanitizeMediaSummary } from '../inbound/normalize.js';
 import { truncateText, truncateTextTail } from '../md-to-plain.js';
 import { canonicalV2Key } from '../policy/access.js';
-import { readJsonSafe, atomicWriteJson } from '../store/fs-atomic.js';
-import { migrateDocument, stampSchema } from '../store/schema.js';
+import { conversationDocumentPaths, conversationDocumentStamp, readConversationState, saveConversationDocuments } from './conversation-documents.js';
 import { LIGHT_MEMORY_KINDS, lightMemoryToPoolItems, lightMemoryFromPoolItems, normalizeMemberImpressions, removeLightMemoryEntry } from '../memory/light.js';
 
 // 创建二代会话状态存储
@@ -15,6 +14,7 @@ export function createSocialV2Store(b) {
   // 本模块持有的内存状态，其它模块经 b 读取
   const seenForwardIds = new Map(); // key -> Set<string>
   const seenMessageIds = new Set();
+  const files = conversationDocumentPaths(b.SOCIAL_V2_FILE);
 
   // 轻量记忆以记忆池为准；池读不出时只读，绝不用空记忆覆盖磁盘
   const LIGHT_MEMORY_FIELDS = ['activeTopics', 'pendingThoughts', 'memberImpressions'];
@@ -42,7 +42,7 @@ export function createSocialV2Store(b) {
   function normalizeImpressions(key, st) {
     const next = normalizeMemberImpressions(key, st.memberImpressions, name => b.resolveIdentityAlias({ conv: key, group: key.startsWith('group:') ? key.slice(6) : null, text: name }));
     if (JSON.stringify(next) === JSON.stringify(st.memberImpressions)) return;
-    for (const file of [b.SOCIAL_V2_FILE, path.join(path.dirname(b.SOCIAL_V2_FILE), 'pool', 'items.jsonl')]) {
+    for (const file of [files.legacy, files.windows, path.join(path.dirname(b.SOCIAL_V2_FILE), 'pool', 'items.jsonl')]) {
       if (fs.existsSync(file) && !fs.existsSync(file + '.bak-identity-memory')) fs.copyFileSync(file, file + '.bak-identity-memory', fs.constants.COPYFILE_EXCL);
     }
     st.memberImpressions = next;
@@ -92,7 +92,7 @@ export function createSocialV2Store(b) {
       // 写记忆池失败也不影响存状态；标记失效，下次会重写
       savedMemorySignature = null;
       savedMemoryFull = null;
-      b.log('保存轻量记忆到记忆池失败（本次改把副本留在 social-v2.json）:', error?.message ?? error);
+      b.log('保存轻量记忆到记忆池失败（本次改把副本留在 windows.json）:', error?.message ?? error);
       return false;
     }
   }
@@ -117,16 +117,13 @@ export function createSocialV2Store(b) {
         lastAiReplyAt: 0,
         lastActionAt: 0,
         agentToken: crypto.randomBytes(16).toString('hex'),
+        agentEpoch: 0,
         bootstrapSent: false,
         wakeTimes: [],
         sendTimes: [],
         stickerCollectTimes: [],
-        ...(b.cfg.architecture?.schedulerV2?.reserved2 === true || b.cfg.modes?.engine?.reserved2 === true ? {} : {
-          pendingWakeTimer: null, sleepTimer: null, replyCheckTimer: null, proactiveTimer: null, rateLimitRetryTimer: null,
-        }),
-        ...(b.cfg.architecture?.schedulerV2?.reserved2 === true || b.cfg.modes?.engine?.reserved2 === true ? {} : {
-          pendingWakeTimer: null, sleepTimer: null, replyCheckTimer: null, proactiveTimer: null, rateLimitRetryTimer: null,
-        }),
+
+
         lastIncomingAt: 0,
         preSleepWaitSatisfiedAt: 0,
         preSleepWaitObservedAt: 0,
@@ -135,7 +132,7 @@ export function createSocialV2Store(b) {
         lastReadThroughSeq: 0,
         modelSeenSeqs: new Set(),
         modelSourceQqs: [],
-        modelSourcesIncomplete: Boolean(b.state?.sessions?.[key]),
+        modelSourcesIncomplete: Boolean(b.state?.sessions?.[key] || b.state?.backendSessions?.[key]),
         activeTopics: [],
         pendingThoughts: [],
         memberImpressions: {}
@@ -153,22 +150,15 @@ export function createSocialV2Store(b) {
   function loadSocialV2State() {
     loadLightMemoryFromPool();
     try {
-      // 记下读取时的文件指纹，别的进程写过就不能回写覆盖
-      const fileStamp = (() => {
-        try {
-          const s = fs.statSync(b.SOCIAL_V2_FILE);
-          return `${s.size}:${s.mtimeMs}`;
-        } catch {
-          return null;
-        }
-      })();
-      const raw = readJsonSafe(b.SOCIAL_V2_FILE, null);
-      if (raw && typeof raw === 'object') {
-        try { migrateDocument('social-v2', raw); }
-        catch (error) {
-          b.socialV2.storeReadOnlyReason = String(error?.message ?? error);
-          b.log(`⚠️ state/social-v2.json：${b.socialV2.storeReadOnlyReason}；本次运行只读不写`);
-        }
+      let raw;
+      let stamp;
+      try {
+        stamp = conversationDocumentStamp(files);
+        raw = readConversationState(files);
+      } catch (error) {
+        b.socialV2.storeReadOnlyReason = String(error?.message ?? error);
+        b.log(`⚠️ 会话状态：${b.socialV2.storeReadOnlyReason}；本次运行只读不写`);
+        return;
       }
       b.socialV2.paused = raw?.paused === true;
       if (raw && typeof raw.conversations === 'object') {
@@ -177,7 +167,7 @@ export function createSocialV2Store(b) {
           if (!val || typeof val !== 'object') continue;
           if (!/^(group|private):\d+$/.test(key)) continue;
           const defaultWc = b.defaultWakeConfigV2();
-          let agentToken = String(val.agentToken || crypto.randomBytes(16).toString('hex'));
+          let agentToken = typeof val.agentToken === 'string' ? val.agentToken : '';
           if (!agentToken || seenTokens.has(agentToken)) {
             agentToken = crypto.randomBytes(16).toString('hex');
           }
@@ -198,16 +188,13 @@ export function createSocialV2Store(b) {
             lastAiReplyAt: Number(val.lastAiReplyAt) || 0,
             lastActionAt: Number(val.lastActionAt) || 0,
             agentToken,
+            agentEpoch: Number.isSafeInteger(val.agentEpoch) && val.agentEpoch >= 0 ? val.agentEpoch : 0,
             bootstrapSent: !!val.bootstrapSent,
             wakeTimes: Array.isArray(val.wakeTimes) ? val.wakeTimes : [],
             sendTimes: Array.isArray(val.sendTimes) ? val.sendTimes : [],
             stickerCollectTimes: Array.isArray(val.stickerCollectTimes) ? val.stickerCollectTimes : [],
-            ...(b.cfg.architecture?.schedulerV2?.reserved2 === true || b.cfg.modes?.engine?.reserved2 === true ? {} : {
-              pendingWakeTimer: null, sleepTimer: null, replyCheckTimer: null, proactiveTimer: null,
-            }),
-            ...(b.cfg.architecture?.schedulerV2?.reserved2 === true || b.cfg.modes?.engine?.reserved2 === true ? {} : {
-              pendingWakeTimer: null, sleepTimer: null, replyCheckTimer: null, proactiveTimer: null,
-            }),
+
+
             lastIncomingAt: Number(val.lastIncomingAt) || 0,
             preSleepWaitSatisfiedAt: Number(val.preSleepWaitSatisfiedAt) || 0,
             preSleepWaitObservedAt: Number(val.preSleepWaitObservedAt) || 0,
@@ -219,7 +206,7 @@ export function createSocialV2Store(b) {
             activeTopics: Array.isArray(val.activeTopics) ? val.activeTopics : [],
             modelSourceQqs: Array.isArray(val.modelSourceQqs) ? [...new Set(val.modelSourceQqs.filter(qq => /^[1-9]\d{0,15}$/.test(String(qq))).map(String))] : [],
             // 老状态无法恢复已被窗口淘汰的 DSH 历史，必须重建会话后再写派生记忆。
-            modelSourcesIncomplete: val.modelSourcesIncomplete === true || (!Array.isArray(val.modelSourceQqs) && Boolean(b.state?.sessions?.[key])),
+            modelSourcesIncomplete: val.modelSourcesIncomplete === true || (!Array.isArray(val.modelSourceQqs) && Boolean(b.state?.sessions?.[key] || b.state?.backendSessions?.[key])),
             pendingThoughts: Array.isArray(val.pendingThoughts) ? val.pendingThoughts : [],
             memberImpressions: (() => {
               const rawImp = (val.memberImpressions && typeof val.memberImpressions === 'object') ? val.memberImpressions : {};
@@ -267,23 +254,16 @@ export function createSocialV2Store(b) {
           b.ensureWakeableV2(st, { skipSave: true, key });
           b.scheduleProactiveCheckV2(key);
         }
-        // 加载完统一存一次；文件已被别的程序改过就不写
-        const nowStamp = (() => {
-          try {
-            const s = fs.statSync(b.SOCIAL_V2_FILE);
-            return `${s.size}:${s.mtimeMs}`;
-          } catch {
-            return null;
-          }
-        })();
-        if (fileStamp !== null && nowStamp !== null && fileStamp !== nowStamp) {
-          b.log('⚠️ state/social-v2.json 在本次加载期间被其它进程改写，跳过回写以免覆盖更新的状态（是否误开了第二个桥接实例？）');
-        } else {
-          saveSocialV2State();
+        if (stamp !== conversationDocumentStamp(files)) {
+          b.socialV2.storeReadOnlyReason = '会话状态在加载期间发生变化';
+          b.log(`⚠️ ${b.socialV2.storeReadOnlyReason}；本次运行只读不写`);
+          return;
         }
+        saveSocialV2State();
       }
     } catch (error) {
-      b.log('读取 socialV2 状态失败:', error?.message ?? error);
+      b.socialV2.storeReadOnlyReason = String(error?.message ?? error);
+      b.log('读取会话状态失败:', b.socialV2.storeReadOnlyReason);
     }
   }
 
@@ -310,45 +290,45 @@ export function createSocialV2Store(b) {
     if (flushTimer) { b.clearTimeout(flushTimer); flushTimer = null; }
     if (b.socialV2.storeReadOnlyReason) return false;
     try {
-      const obj = stampSchema('social-v2', { paused: b.socialV2.paused, conversations: Object.create(null) });
+      const windows = { conversations: Object.create(null) };
+      const tokens = { conversations: Object.create(null) };
+      const wake = { paused: b.socialV2.paused, conversations: Object.create(null) };
       for (const [key, st] of b.socialV2.conversations) {
-        obj.conversations[key] = {
-          wakeConfig: st.wakeConfig,
+        windows.conversations[key] = {
           recentMessages: st.recentMessages.slice(-200),
           unread: st.unread.slice(-100),
-          lastWakeReason: st.lastWakeReason,
           lastAiReplyAt: st.lastAiReplyAt,
-          lastActionAt: st.lastActionAt,
-          agentToken: st.agentToken,
-          bootstrapSent: st.bootstrapSent,
-          wakeTimes: st.wakeTimes.slice(-200),
           sendTimes: st.sendTimes.slice(-500),
           stickerCollectTimes: Array.isArray(st.stickerCollectTimes) ? st.stickerCollectTimes.slice(-500) : [],
-          lastIncomingAt: st.lastIncomingAt || 0,
-          preSleepWaitSatisfiedAt: st.preSleepWaitSatisfiedAt || 0,
-          preSleepWaitObservedAt: st.preSleepWaitObservedAt || 0,
-          preSleepWaitAccumMs: st.preSleepWaitAccumMs || 0,
           lastUnreadSeq: st.lastUnreadSeq || 0,
           lastReadThroughSeq: st.lastReadThroughSeq || 0,
           modelSourceQqs: st.modelSourceQqs ?? [],
           modelSourcesIncomplete: st.modelSourcesIncomplete === true,
-          seenForwardIds: Array.from(seenForwardIds.get(key) || []).slice(-1000)
+          seenForwardIds: Array.from(seenForwardIds.get(key) || []).slice(-1000),
+        };
+        tokens.conversations[key] = { token: st.agentToken, epoch: st.agentEpoch };
+        wake.conversations[key] = {
+          wakeConfig: st.wakeConfig,
+          lastWakeReason: st.lastWakeReason,
+          lastActionAt: st.lastActionAt,
+          bootstrapSent: st.bootstrapSent,
+          wakeTimes: st.wakeTimes.slice(-200),
+          lastIncomingAt: st.lastIncomingAt || 0,
+          preSleepWaitSatisfiedAt: st.preSleepWaitSatisfiedAt || 0,
+          preSleepWaitObservedAt: st.preSleepWaitObservedAt || 0,
+          preSleepWaitAccumMs: st.preSleepWaitAccumMs || 0,
         };
       }
-      // 先写池再写 json；写池失败时轻量记忆照旧写进 json
       if (!saveLightMemory(forceMemory)) {
         for (const [key, st] of b.socialV2.conversations) {
-          Object.assign(obj.conversations[key], {
+          Object.assign(windows.conversations[key], {
             activeTopics: Array.isArray(st.activeTopics) ? st.activeTopics.slice(-50) : [],
             pendingThoughts: Array.isArray(st.pendingThoughts) ? st.pendingThoughts.slice(-50) : [],
             memberImpressions: st.memberImpressions && typeof st.memberImpressions === 'object' ? st.memberImpressions : {},
           });
         }
       }
-      atomicWriteJson(b.SOCIAL_V2_FILE, obj);
-      if (JSON.stringify(JSON.parse(fs.readFileSync(b.SOCIAL_V2_FILE, 'utf8'))) !== JSON.stringify(obj)) {
-        throw new Error('socialV2 状态持久化验证失败');
-      }
+      saveConversationDocuments(files, { windows, tokens, wake });
       dirty = false;
       memoryStale = !forceMemory;
       return true;
@@ -367,9 +347,10 @@ export function createSocialV2Store(b) {
     const unreadLimit = Number(b.cfg.socialV2?.context?.unreadLimit) || 30;
     // 同一个消息编号只记一次，记满就把最早的忘掉
     const msgId = messageId != null && String(messageId) !== '' ? String(messageId) : null;
-    if (msgId && seenMessageIds.has(msgId)) return;
-    if (msgId) {
-      seenMessageIds.add(msgId);
+    const dedupeKey = msgId && `${canonicalV2Key(key)}:${msgId}`;
+    if (dedupeKey && seenMessageIds.has(dedupeKey)) return;
+    if (dedupeKey) {
+      seenMessageIds.add(dedupeKey);
       if (seenMessageIds.size > b.MAX_SEEN_MESSAGE_IDS) {
         // Set 按插入顺序迭代，删掉最老的
         for (const old of seenMessageIds) {

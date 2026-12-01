@@ -231,9 +231,44 @@ await test('bridge: state files are stamped with schemaVersion; newer versions a
   try {
     h2.setMode('reserved2');
     await h2.handleIncoming('group', '456', groupEvent(2, [{ type: 'text', data: { text: 'hi' } }]), h2.cfg);
-    const social = JSON.parse(fs.readFileSync(path.join(h2.temp, 'state', 'social-v2.json'), 'utf8'));
-    assert.equal(social.schemaVersion, SCHEMA_VERSIONS['social-v2'], '新写出的 social-v2.json 带当前版本');
+    const social = JSON.parse(fs.readFileSync(path.join(h2.temp, 'state', 'windows.json'), 'utf8'));
+    assert.equal(social.schemaVersion, SCHEMA_VERSIONS.windows, '新写出的 windows.json 带当前版本');
   } finally { await h2.close(); }
+});
+
+await test('legacy conversation data migrates into three stores and cannot replace a migrated snapshot', async () => {
+  const key = 'group:456';
+  const legacy = JSON.stringify({ paused: true, conversations: { [key]: {
+    agentToken: 'a'.repeat(32), lastUnreadSeq: 4, unread: [{ seq: 4, text: 'legacy' }],
+    bootstrapSent: true, seenForwardIds: ['123'],
+  } } });
+  const h = await bridgeHarness({ files: { 'state/social-v2.json': legacy } });
+  const read = (name) => JSON.parse(fs.readFileSync(path.join(h.temp, 'state', name), 'utf8'));
+  try {
+    assert.equal(fs.readFileSync(path.join(h.temp, 'state', 'social-v2.json'), 'utf8'), legacy);
+    const windows = read('windows.json').conversations[key];
+    assert.equal(windows.lastUnreadSeq, 4);
+    assert.equal(windows.unread[0].text, 'legacy');
+    assert.equal(windows.agentToken, undefined);
+    assert.equal(windows.wakeConfig, undefined);
+    assert.deepEqual(read('agent-tokens.json').conversations[key], { token: 'a'.repeat(32), epoch: 0 });
+    assert.equal(read('capabilities/wake-presence.json').paused, true);
+    assert.ok(read('capabilities/wake-presence.json').conversations[key].bootstrapSent);
+    h.retireSession(key);
+    const rotated = read('agent-tokens.json').conversations[key];
+    assert.notEqual(rotated.token, 'a'.repeat(32));
+    assert.equal(rotated.epoch, 1);
+    const restarted = await bridgeHarness({ files: {
+      'state/social-v2.json': legacy,
+      'state/windows.json': read('windows.json'),
+      'state/agent-tokens.json': read('agent-tokens.json'),
+      'state/capabilities/wake-presence.json': read('capabilities/wake-presence.json'),
+    } });
+    try {
+      assert.equal(restarted.getSocialV2State(key).agentToken, rotated.token);
+      assert.equal(restarted.getSocialV2State(key).unread[0].text, 'legacy');
+    } finally { await restarted.close(); }
+  } finally { await h.close(); }
 });
 
 await test('redact reports archive success when derived cleanup fails and retries cleanup on repeated redaction', () => {

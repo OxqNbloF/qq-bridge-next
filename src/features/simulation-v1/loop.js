@@ -16,22 +16,8 @@ export function createSocialLoopV1(b) {
       boundedTimerDelay(minDelay, 2000), boundedTimerDelay(maxDelay, 8000)
     ), 2000);
     b.log(`社交模式：${label} ${key}，延迟 ${Math.round(delay / 1000)}s 后投递`);
-    if (b.schedulerEnabled?.(key)) {
-      void b.scheduleDelayedPrompt(key, promptText, { farewell, media: media ?? [], schedulerTag: 'social-reply', scheduleDecision, sourceQqs: [...new Set([...sourceQqs, ...(b.social.recentMessages.get(key) ?? []).filter(message => message.respondAllowed !== false).map(message => message.userId).filter(Boolean)])] }, delay)
-        .catch((error) => b.log(`社交投递异常 ${key}: ${error?.message ?? error}`));
-      return;
-    }
-    const timer = b.setTimeout(() => {
-      const timers = b.social.pendingTimers.get(key);
-      if (timers) {
-        timers.delete(timer);
-        if (timers.size === 0) b.social.pendingTimers.delete(key);
-      }
-      b.deliverPrompt(key, promptText, { farewell, media: media ?? [] }).catch((error) => b.log(`社交投递异常 ${key}: ${error?.message ?? error}`));
-    }, delay);
-    const timers = b.social.pendingTimers.get(key) ?? new Set();
-    timers.add(timer);
-    b.social.pendingTimers.set(key, timers);
+    void b.scheduleDelayedPrompt(key, promptText, { farewell, media: media ?? [], schedulerTag: 'social-reply', scheduleDecision, sourceQqs: [...new Set([...sourceQqs, ...(b.social.recentMessages.get(key) ?? []).filter(message => message.respondAllowed !== false).map(message => message.userId).filter(Boolean)])] }, delay)
+      .catch((error) => b.log(`社交投递异常 ${key}: ${error?.message ?? error}`));
   }
 
   // 心跳：主动开话题、活跃检测、冷场与试探回退
@@ -159,7 +145,7 @@ export function createSocialLoopV1(b) {
   }
   function armSocialTimer(key) {
     cancelSocialPhaseTimer(key);
-    if (b.cfg.modes?.engine?.reserved !== true || !b.isSocialEnabled(key) || !b.isSessionAllowedInCurrentMode(key)) return;
+    if (!b.isSocialEnabled(key) || !b.isSessionAllowedInCurrentMode(key)) return;
     const st = b.socialState(key);
     const last = b.social.recentMessages.get(key)?.at(-1)?.time ?? 0;
     const due = st.phase === 'active' ? Math.min(st.nextCheckAt || Date.now(), st.activeDeadlineAt || Infinity)
@@ -176,13 +162,12 @@ export function createSocialLoopV1(b) {
   }
   function startSocialLoop() {
     if (b.social.loopTimer) b.clearInterval(b.social.loopTimer);
-    if (b.cfg.modes?.engine?.reserved === true) {
+    {
       for (const key of new Set([...b.social.states.keys(), ...b.social.recentMessages.keys()])) armSocialTimer(key);
       b.social.loopTimer = null;
       return;
     }
-    b.social.loopTimer = b.setInterval(socialLoopTick, 5000);
-    b.social.loopTimer.unref?.();
+
   }
 
   // 把累积的摘要投喂给模型

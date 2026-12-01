@@ -26,7 +26,11 @@ export function createInboundFilter(b) {
     const { consumed, roleState } = await consumeIncomingControl({ key, kind, id, cfg, flags, event, textContent, plainContent, isOwner });
     if (consumed) return;
 
-    return b.dispatchModeMessage({ envelope, cfg, key, kind, id, flags, event, senderName, textContent, plainContent, mediaList, messageRef, quoteTargetIsSelf, isOwner, roleState, mentionsSelf });
+    const input = { envelope, cfg, key, kind, id, flags, event, senderName, textContent, plainContent, mediaList, messageRef, quoteTargetIsSelf, isOwner, roleState, mentionsSelf };
+    if (!b.scriptRunner) return b.dispatchModeMessage(input);
+    await b.scriptRunner.runExtensions?.(key, envelope);
+    if (b.scriptRunner.enabled(key, 'wake-presence')) return b.scriptRunner.run('wake-presence', 'onInbound', key, input);
+    return b.dispatchModeMessage(input);
   }
 
   return {

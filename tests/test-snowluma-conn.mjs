@@ -111,7 +111,7 @@ console.log('## 独立工具确实用它（源码级）');
     ok(/discoverSnowLumaConnection/.test(src), `${rel} 调用自动发现`);
   }
   // 下面几条查的是本仓库的桥接代码，跟工具无关
-  const bridge = fs.readFileSync(path.join(ROOT, 'src', 'app.js'), 'utf8');
+  const bridge = fs.readFileSync(path.join(ROOT, 'src', 'main.js'), 'utf8');
   ok(/healTokenIfStale/.test(bridge), 'bridge 有 token 自愈');
   ok(/persistToken/.test(bridge), 'bridge 会把有效 token 写回 config.json');
 }

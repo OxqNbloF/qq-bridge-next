@@ -1,5 +1,6 @@
 // 处理拍一拍事件：记下来，需要时把 AI 叫醒
 import { getModeAdapter } from '../modes/registry.js';
+import { usesAgentWake } from '../runtime/profile-resolver.js';
 
 // 创建拍一拍处理器
 export function createPokeHandler(b) {
@@ -29,9 +30,10 @@ export function createPokeHandler(b) {
       key = b.convKey('private', id);
     }
     const gateQq = kind === 'private' ? event.user_id ?? senderId : senderId;
-    const decision = b.gateDecide({ kind, id, qq: gateQq, cfg: b.cfg, closedAgentOk: b.modeForKey(key, b.currentMode, b.cfg) === 'closed-agent', applyMemberPolicy: b.cfg.architecture?.gateV2 === true });
+    const decision = b.gateDecide({ kind, id, qq: gateQq, cfg: b.cfg, closedAgentOk: b.modeForKey(key, b.currentMode, b.cfg) === 'closed-agent' });
     if (!decision.allowed || decision.flags.converse === false) return;
-    if (b.modeForKey(key) !== 'reserved2') {
+    const agentWake = usesAgentWake(b.cfg, key, b.modeForKey(key));
+    if (!agentWake) {
       b.appendActivity(`${key} 收到拍一拍事件（非 reserved2，仅记录）：${senderId} -> ${targetId}`);
       return;
     }
@@ -58,10 +60,10 @@ export function createPokeHandler(b) {
       sourceQqs: senderId ? [senderId] : [],
     });
     b.appendActivity(`${key} 拍一拍事件：${msg.text.slice(0, 80)}`);
-    if (b.modeForKey(key) !== 'reserved2' || !decision.flags.respond) return;
-    if (!b.gateDecide({ kind, id, qq: gateQq, cfg: b.cfg, closedAgentOk: b.modeForKey(key, b.currentMode, b.cfg) === 'closed-agent', runtime: { silent: b.readRoleState().mode === 'silent', paused: b.socialV2.paused, aiReply: true }, applyMemberPolicy: b.cfg.architecture?.gateV2 === true }).allowed) return;
+    if (!usesAgentWake(b.cfg, key, b.modeForKey(key)) || !decision.flags.respond) return;
+    if (!b.gateDecide({ kind, id, qq: gateQq, cfg: b.cfg, closedAgentOk: b.modeForKey(key, b.currentMode, b.cfg) === 'closed-agent', runtime: { silent: b.readRoleState().mode === 'silent', paused: b.socialV2.paused, aiReply: true } }).allowed) return;
     const st = b.getSocialV2State(key);
-    const wake = getModeAdapter(b.modeForKey(key)).decide({ flags: decision.flags, reason: st.wakeConfig?.triggers?.poke ? 'poke' : null }, st);
+    const wake = getModeAdapter('reserved2').decide({ flags: decision.flags, reason: st.wakeConfig?.triggers?.poke ? 'poke' : null }, st);
     if (wake.action === 'wake') {
       if (wake.reason === 'bootstrap') { st.bootstrapSent = true; b.saveSocialV2State(); }
       b.scheduleWakeV2(key, wake.reason, wake);

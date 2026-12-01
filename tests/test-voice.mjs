@@ -148,15 +148,10 @@ console.log('## 配置项（AI 发语音默认关闭，等语音库准备好再�
 
 console.log('## MCP 工具与 bridge 路由');
 {
-  const mcp = fs.readFileSync(path.join(ROOT, 'src', 'mcp-snowluma-safe.js'), 'utf8');
-  ok(mcp.includes("'qq_send_voice'"), 'MCP 注册 qq_send_voice');
-  ok(mcp.includes("'qq_list_voices'"), 'MCP 注册 qq_list_voices');
-  ok(mcp.includes("qq_send_voice: 'sendVoice'"), 'qq_send_voice 受 sendVoice 开关控制');
-  ok(mcp.includes("qq_list_voices: 'sendVoice'"), 'qq_list_voices 受 sendVoice 开关控制');
-  const voiceBlock = mcp.slice(mcp.indexOf("'qq_send_voice'"), mcp.indexOf("'qq_list_voices'"));
-  ok(voiceBlock.includes('/api/agent/send-voice'), 'qq_send_voice 调 /api/agent/send-voice');
-  ok(!voiceBlock.includes("绝对路径的音频"), 'qq_send_voice 不暴露绝对路径参数');
-
+  const { default: voice } = await import('../src/capabilities/voice/index.js');
+  ok(voice.actions.send.toolName === 'qq_send_voice' && voice.actions.list.toolName === 'qq_list_voices', '注册发送与列出语音');
+  ok(Object.values(voice.actions).every(action => action.toolFlag === 'sendVoice'), '语音动作受 sendVoice 开关控制');
+  ok(!voice.actions.send.inputSchema.safeParse({ path: '/outside' }).success, '语音动作拒绝路径参数');
   const bridge = readBridgeSource();
   for (const s of [
     '/api/console/voice/send', '/api/agent/send-voice', '/api/agent/voices',
@@ -179,7 +174,8 @@ console.log('## 安全边界（AI 通道来源限制）');
   ok(sendRoute.includes('v2SessionAllowed(key)'), '语音发送校验会话白名单');
   ok(sendRoute.includes('agentTokenOk(key, token)'), '语音发送校验 agent token');
   ok(sendRoute.includes('shouldBlockSilentReply(key)'), '语音发送尊重静默模式');
-  ok(sendRoute.includes('voiceBudgetCheck'), '语音发送走语音限流');
+  const sharedVoice = fs.readFileSync(new URL('../src/capabilities/voice/actions.js', import.meta.url), 'utf8');
+  ok(sendRoute.includes('sendScopedVoice(') && sharedVoice.includes('voiceBudgetCheck'), '语音发送通过共享动作执行语音限流');
 }
 
 console.log('## 独立工具（不依赖桥接；已拆到仓库上一级 voice-tool/）');
@@ -313,7 +309,9 @@ console.log('## 回归：AI 通道的语音库响应不许带出绝对路径（P
   const src = readBridgeSource();
   const at = src.indexOf("url.pathname === '/api/agent/voices'");
   ok(at > 0, '找到 voices 路由');
-  const section = src.slice(at, at + 3200);
+  const actions = fs.readFileSync(new URL('../src/capabilities/voice/actions.js', import.meta.url), 'utf8');
+  const section = actions.slice(actions.indexOf('export async function listVoices'));
+  ok(src.slice(at, at + 1700).includes('listVoices('), 'voices 路由调用共享的语音列表动作');
   ok(/dir: agentCall \? undefined : voice\.dir/.test(section), 'dir 字段对 AI 通道抑制');
   // 提示文案里对目录的插值必须加上 AI 调用条件
   const hintLine = section.split('\n').find((l) => l.includes('hint:')) ?? '';

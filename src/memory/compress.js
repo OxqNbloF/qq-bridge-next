@@ -1,7 +1,8 @@
+import { resolveProfile } from '../runtime/profile-resolver.js';
 // 后台把消息存档交给模型压缩成记忆，写成功后才往前推进
 import { extractJsonArray } from '../infra/json-extract.js';
 import { SENSITIVE_RE } from '../sensitive.js';
-import { redactMemoryPool, redactLightMemory, redactActivityLog, redactMemoryMigrationBackups } from './redact.js';
+import { redactMemoryPool, redactConversationFile, redactConversationState, redactActivityLog, redactMemoryMigrationBackups } from './redact.js';
 import { LIGHT_MEMORY_KINDS } from './light.js';
 import { modelMemberVisible, modelMessageVisible } from '../gate/model-visibility.js';
 import { canonicalV2Key } from '../policy/access.js';
@@ -163,11 +164,9 @@ export function createMemoryCompressor(b) {
     const removed = cleanup('记忆池', () => redactMemoryPool(b.memoryPool, key, messageId)) ?? [];
     const state = b.getSocialV2State(key);
     b.forgetLightMemory(key);
-    if (state) {
-      redactLightMemory(state, messageId);
-      for (const field of ['recentMessages', 'unread']) state[field] = state[field].filter(item => String(item.messageId) !== String(messageId));
-    }
+    redactConversationState(state, messageId);
     cleanup('会话状态', () => { if (b.saveSocialV2State() === false) throw new Error('状态未保存'); });
+    if (b.SOCIAL_V2_FILE) cleanup('历史会话状态', () => redactConversationFile(b.SOCIAL_V2_FILE, 'social-v2', key, messageId));
     cleanup('身份状态', () => b.redactIdentitySource(key, messageId, removed));
     cleanup('检索索引', () => b.memoryIndex.drop(key));
     cleanup('记忆视图', () => b.removeMemoryView({ convId: key }));
@@ -187,9 +186,8 @@ export function createMemoryCompressor(b) {
       const decision = b.gateDecide({ kind, id: Number(id), qq: String(qq) });
       return decision.allowed && decision.flags.context && decision.flags.memory;
     };
-    const rowAllowed = row => modelMessageVisible(b, key, row) && (!b.cfg.architecture?.gateV2
-      || ((row.from === 'bot' ? kind !== 'private' || actorAllowed(id) : actorAllowed(row.user_id))
-        && (Array.isArray(row.sourceQqs) ? row.sourceQqs : []).every(actorAllowed)));
+    const rowAllowed = row => modelMessageVisible(b, key, row) && ((row.from === 'bot' ? kind !== 'private' || actorAllowed(id) : actorAllowed(row.user_id))
+        && (Array.isArray(row.sourceQqs) ? row.sourceQqs : []).every(actorAllowed));
     let cursor;
     try { cursor = b.compressCursor.get(key); }
     catch (error) {
@@ -218,7 +216,7 @@ export function createMemoryCompressor(b) {
       if (usable.length) {
         if ((epochs.get(key) ?? 0) !== epoch) return { ok: false, reason: 'reset' };
         // 学习侧车会保留旧轮上下文；启用成员策略时每批隔离，不能只过滤本次提示。
-        if (b.cfg.architecture?.gateV2) b.invalidateMemoryLearnerSession(true);
+        b.invalidateMemoryLearnerSession(true);
         learner = await b.runMemoryLearnerTurn(key, [{ type: 'text', text: buildCompressPrompt(usable, { sanitize: (t) => b.sanitizeUntrustedText(t) }) }]);
         learner.assertCurrent();
         parsed = parseCompressJson(learner.output, usable);
@@ -227,7 +225,7 @@ export function createMemoryCompressor(b) {
       if ((epochs.get(key) ?? 0) !== epoch) return { ok: false, reason: 'reset' }; // 等模型时会话被重置，结果作废
       // 任一输入等待期间变成受限来源时整批作废，不能相信模型只用了自报 sources。
       if (usable.some(row => !rowAllowed(row))) throw new Error('成员策略不允许压缩记忆（source-policy-changed）');
-      if (b.cfg.architecture?.gateV2) parsed = parsed.filter(it => {
+      parsed = parsed.filter(it => {
         if (!it.subject_uid || it.subject_uid === '我') return true;
         const subject = /^[1-9]\d{0,15}$/.test(it.subject_uid) ? { qq: it.subject_uid }
           : b.resolveIdentityAlias?.({ conv: key, group: kind === 'group' ? id : null, text: it.subject_uid });
@@ -268,7 +266,8 @@ export function createMemoryCompressor(b) {
     if (!enabled() || !b.dshReady) return [];
     const queued = [];
     for (const key of new Set([...Object.keys(b.state.sessions ?? {}), ...b.socialV2.conversations.keys()])) {
-      if (inFlight.has(key)) continue;
+      const { backend, capabilities } = resolveProfile(b.cfg, key, b.modeForKey?.(key));
+      if (!backend || !['script', 'hybrid'].includes(capabilities.memory) || inFlight.has(key)) continue;
       if (failures.has(key) && now - (lastRunAt.get(key) ?? 0) < retryDelay(failures.get(key))) continue;
       let pending;
       try { pending = b.messageArchive.lastSeq(key) - b.compressCursor.get(key); } catch { continue; }

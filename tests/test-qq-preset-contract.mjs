@@ -79,7 +79,7 @@ test('social autonomy and visual, forwarding, sticker and web capabilities remai
     'qq_set_sticker_remark', '只有管理端明确开启后才能用',
     'qq_list_voices', 'qq_send_voice', 'verified=true 才代表这条语音确实落地',
     '语音**默认是关闭的**', '不要假装发了语音',
-    'mcp__web-search-safe__web_search', 'mcp__web-search-safe__web_fetch',
+    'mcp__snowluma__web_search', 'mcp__snowluma__web_fetch',
   ]) assert.ok(prefix.includes(text), `missing capability or voice rule: ${text}`);
 });
 
@@ -97,7 +97,6 @@ test('autonomy limits and the observation escape hatch stay described', () => {
     // 频率上限
     '普通闲聊约 3~5 轮一张', '别刷屏', '每条只能一张，不能附带文字', '不要频繁拍',
     // 会话令牌必须带上，漏了会被拒绝
-    '作为 token 参数传入',
     // 指定某个成员来唤醒
     'triggers.speakerIds', '不凭记忆乱填',
   ]) assert.ok(prefix.includes(text), `missing rule: ${text}`);

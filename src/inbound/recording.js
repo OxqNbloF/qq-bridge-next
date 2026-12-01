@@ -20,7 +20,9 @@ export function createInboundRecording(b) {
   // false 表示已归档的重复消息，不再执行后续副作用。
   function recordIncoming(envelope, flags) {
     if (!flags.memory) return true;
-    const archived = b.memoryAPI.record(envelope);
+    const archived = b.scriptRunner
+      ? b.scriptRunner.run('memory', 'onInbound', `${envelope.conv.kind}:${envelope.conv.id}`, envelope)
+      : b.memoryAPI.record(envelope);
     if (archived?.duplicate) return false;
     if (archived?.written) envelope.seq = archived.seq;
     return true;

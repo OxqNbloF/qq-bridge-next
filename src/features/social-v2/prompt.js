@@ -1,3 +1,4 @@
+import { capabilityModeAllows, usesAgentWake } from '../../runtime/profile-resolver.js';
 // 二代仿真唤醒简报的构建与投递
 import { modelMessageVisible, modelHistoryState } from '../../gate/model-visibility.js';
 import { truncateText } from '../../md-to-plain.js';
@@ -26,7 +27,7 @@ export function createWakePromptV2(b) {
     let currentInput = triggeredSeq ? st.unread.find(message => message.seq === triggeredSeq)
       : reason === 'bootstrap' ? st.unread.at(-1) : null;
     if (!currentInput || modelMessageVisible(b, key, currentInput) || currentInput.isSelf) currentInput = null;
-    if (currentInput && b.cfg.architecture?.gateV2) {
+    if (currentInput) {
       const [kind, id] = key.split(':');
       const decision = b.gateDecide({ kind, id: Number(id), qq: currentInput.userId });
       if (!decision.allowed || !decision.flags.respond) currentInput = null;
@@ -52,7 +53,10 @@ export function createWakePromptV2(b) {
     }
     return getModeAdapter('reserved2').buildPrompt({ key, reason, state: history, roleState, rolePick,
       currentInput,
-      identity: b.selfIdentityTextV2(), config: b.cfg.socialV2, stickers: b.stickerEntries,
+      identity: b.selfIdentityTextV2(),
+      config: capabilityModeAllows(b.cfg, key, b.modeForKey(key), 'sticker', 'agent')
+        ? b.cfg.socialV2 : { ...b.cfg.socialV2, sticker: { enabled: false } },
+      stickers: b.stickerEntries,
       memoryText: includeMemory ? b.getMemoryContext(key, st) : '',
       roster: key.startsWith('group:') ? b.renderIdentityRoster(key, { exposeQq: b.cfg.identity?.exposeQqInPrompt === true }) : '',
       participation: b.formatParticipationV2(st, key), replyTiming: b.replyTimingV2(st, key), timeSense: b.buildTimeSenseLine(st, key),
@@ -70,77 +74,25 @@ export function createWakePromptV2(b) {
       ? `【当前角色】${roleState.role}（继续按角色卡说话）\n\n`
       : '';
     const identityLine = b.selfIdentityTextV2();
-    const st = b.getSocialV2State(key);
-    const tokenLine = `【会话令牌】${st.agentToken}（调用二代状态工具时请在参数中带上此令牌）\n\n`;
     const preSleepMs = Math.max(0, Number(b.cfg.socialV2?.wake?.preSleepWaitMs) || 300000);
-    return `${roleLine}${identityLine}${tokenLine}【提醒】你还没有完成回合收尾。请调用 qq_set_wake_config 设置下一次唤醒条件（例如继续潜水多久、@/名字/关键词/提问/概率/指定成员等），或者调用 qq_mark_read 表示你看过且决定不接。这是为了防止你忘记收尾后进入“永眠”。注意：设置潜水前先用 qq_wait_for_messages(timeoutMs=${preSleepMs}) 完成沉睡前观察；等待期间有人说话时查看 newMessages，判断不需要你参与即可收尾。`;
+    return `${roleLine}${identityLine}【提醒】你还没有完成回合收尾。请调用 qq_set_wake_config 设置下一次唤醒条件（例如继续潜水多久、@/名字/关键词/提问/概率/指定成员等），或者调用 qq_mark_read 表示你看过且决定不接。这是为了防止你忘记收尾后进入“永眠”。注意：设置潜水前先用 qq_wait_for_messages(timeoutMs=${preSleepMs}) 完成沉睡前观察；等待期间有人说话时查看 newMessages，判断不需要你参与即可收尾。`;
   }
 
   // 限频并投递唤醒简报，忙时暂存
   function sendWakePromptV2(key, reason) {
-    if (b.schedulerEnabled?.(key)) return b.scheduleWakeTurn(key, reason);
-    return executeWakePromptV2(key, reason);
+    return b.scheduleWakeTurn(key, reason);
   }
 
   async function executeWakePromptV2(key, reason, opts = {}) {
     if (b.cfg.socialV2?.enabled === false) return;
-    if (b.modeForKey(key) !== 'reserved2' || b.socialV2.paused) return;
+    if (!usesAgentWake(b.cfg, key, b.modeForKey(key)) || b.socialV2.paused) return;
     if (!b.isSessionAllowedInCurrentMode(key)) {
       b.log(`[reserved2] 跳过唤醒 ${key}（${reason}）：会话已不在当前模式允许范围内`);
       return;
     }
     const st = b.getSocialV2State(key);
     const runtime = b.schedulerRuntime?.(key, st) ?? st;
-    // 会话忙时不投递新唤醒，先暂存原因
-    if (!opts.schedulerTurnId && b.isConversationBusyV2(key, st)) {
-      if (!Array.isArray(runtime.pendingWakeReasons)) runtime.pendingWakeReasons = [];
-      const seq = st.lastUnreadSeq || 0;
-      if (!runtime.pendingWakeReasons.some((r) => r && r.reason === reason && r.seq === seq)) {
-        runtime.pendingWakeReasons.push({ reason, seq });
-        // 暂存队列最多 20 条
-        if (runtime.pendingWakeReasons.length > 20) runtime.pendingWakeReasons.splice(0, runtime.pendingWakeReasons.length - 20);
-      }
-      b.log(`[reserved2] 会话繁忙，暂存唤醒原因 ${key}（${reason}@seq${seq}，原因=${b.busyReasonV2(key, st)}）`);
-      return;
-    }
-    // 超限频时延后重试，不能直接丢弃，否则会话卡在静默
     const now = Date.now();
-    const maxPerMinute = Number(b.cfg.socialV2?.wake?.maxWakePerMinute) || 0;
-    const maxPerHour = Number(b.cfg.socialV2?.wake?.maxWakePerHour) || 0;
-    const recentMinute = (st.wakeTimes || []).filter((t) => now - t < 60000).length;
-    const recentHour = (st.wakeTimes || []).filter((t) => now - t < 3600000).length;
-    if (!opts.schedulerTurnId && ((maxPerMinute > 0 && recentMinute >= maxPerMinute) || (maxPerHour > 0 && recentHour >= maxPerHour))) {
-      let retryAfterMs = 0;
-      if (maxPerMinute > 0 && recentMinute >= maxPerMinute) {
-        const times = (st.wakeTimes || []).filter((t) => now - t < 60000).sort((a, b) => a - b);
-        if (times.length) retryAfterMs = Math.max(retryAfterMs, 60000 - (now - times[0]) + 500);
-      }
-      if (maxPerHour > 0 && recentHour >= maxPerHour) {
-        const times = (st.wakeTimes || []).filter((t) => now - t < 3600000).sort((a, b) => a - b);
-        if (times.length) retryAfterMs = Math.max(retryAfterMs, 3600000 - (now - times[0]) + 500);
-      }
-      // 每次最多等 60s，避免错过中途可用窗口
-      const waitMs = Math.min(60000, Math.max(1000, Math.round(retryAfterMs) || 5000));
-      if (!runtime.rateLimitRetryTimer) {
-        runtime.rateLimitRetryTimer = b.setTimeout(() => {
-          runtime.rateLimitRetryTimer = null;
-          // 重试前确认消息仍未处理，定时器类原因不查
-          if (!b.isTimerWakeReason(reason) && !b.isDirectedWakeReason(reason) && !(Array.isArray(st.unread) && st.unread.length > 0)) {
-            b.log(`[reserved2] 限频重试前发现未读已清空，跳过 ${key}（${reason}）`);
-            return;
-          }
-          void sendWakePromptV2(key, reason).catch((error) => b.log(`[reserved2] 限频重试唤醒异常 ${key}:`, error?.message ?? error));
-        }, waitMs);
-        runtime.rateLimitRetryTimer.unref?.();
-      }
-      b.log(`[reserved2] 唤醒频率超限，${Math.round(waitMs / 1000)}s 后重试 ${key}（${reason}）`);
-      return;
-    }
-    // 只有真正唤醒才重置观察，跳过/忙时保留进度
-    if (runtime.rateLimitRetryTimer) {
-      (b.clearSchedulerTimer ?? b.clearTimeout)(runtime.rateLimitRetryTimer);
-      runtime.rateLimitRetryTimer = null;
-    }
     st.preSleepWaitSatisfiedAt = 0;
     st.preSleepWaitObservedAt = 0;
     st.preSleepWaitAccumMs = 0;
@@ -163,7 +115,7 @@ export function createWakePromptV2(b) {
     st.wakeConfig.wakeCount = (st.wakeConfig.wakeCount || 0) + 1;
     st.lastWakeReason = reason;
     b.saveSocialV2State();
-    const promptText = buildWakePromptV2(key, reason);
+    const promptText = b.backendRuntime && !b.backendRuntime.isWeb(key) ? '' : buildWakePromptV2(key, reason);
     b.log(`[reserved2] 唤醒 ${key}（${reason}）`);
     // 投递失败时回滚唤醒计时
     const rollbackWakeTime = () => {

@@ -212,6 +212,7 @@ await test('legacy mark-read still clears all unread and legacy wake-config pres
   assert.equal(config.status, 200);
   assert.deepEqual(seqs(st.unread), [1]);
   append('legacy second message');
+  await request('unread');
   const marked = await request('mark-read', { body: {} });
   assert.equal(marked.status, 200);
   assert.equal(marked.data.markedCount, 2);
@@ -358,6 +359,7 @@ await test('oversized first stored unread remains intact and cannot be skipped b
 
 await test('snapshot recent history stays chronological and does not duplicate unread', async ({ h, request, append }) => {
   append('history 1'); append('history 2'); append('history 3');
+  await request('unread');
   await request('mark-read', { body: {} });
   append('current unread');
   h.cfg.socialV2.context.wakeRecentLimit = 2;
@@ -370,6 +372,7 @@ await test('snapshot recent history stays chronological and does not duplicate u
 
 await test('snapshot feature and tool flags cannot be bypassed through inline recent history', async ({ h, request, append }) => {
   append('authorized old history');
+  await request('unread');
   await request('mark-read', { body: {} });
   append('unread requiring getUnread');
   h.cfg.socialV2.tools.getUnread = false;
@@ -470,15 +473,17 @@ await test('offline wake replay builds a fresh snapshot with the current session
   await h.sendWakePromptV2(KEY, 'question');
   assert.equal(h.calls.prompts.length, 0);
   assert.equal((await request('mark-read', { body: { throughSeq: 1 } })).status, 400);
-  h.retireSession(KEY);
+  h.retireSession(KEY, { preserveQueue: true });
   append('queued later message');
   h.setReady(true);
   await h.flushQueue();
+  await h.turnEngine.replay();
+  for (let i = 0; i < 100 && !h.calls.prompts.length; i++) await new Promise(resolve => setTimeout(resolve, 5));
   assert.equal(h.calls.prompts.length, 1);
   const content = h.calls.prompts[0].content.map((part) => part.text || '').join('\n');
   assert.ok(content.includes('queued initial message'));
   assert.ok(content.includes('queued later message'));
-  assert.ok(content.includes(st.agentToken));
+  assert.ok(!content.includes(st.agentToken));
   assert.ok(!content.includes(originalToken));
   assert.equal((await request('mark-read', { body: { throughSeq: 2 }, token: st.agentToken })).status, 200);
 });
@@ -490,6 +495,7 @@ await test('offline reserved2 wake replay cannot leak into an ordinary chat sess
   h.setMode('chat');
   h.setReady(true);
   await h.flushQueue();
+  await h.turnEngine.replay();
   assert.equal(h.calls.prompts.length, 0);
 });
 
@@ -542,6 +548,7 @@ await test('offline queued wakes respect pause and disable at dispatch without e
     else h.cfg.socialV2.enabled = false;
     h.setReady(true);
     await h.flushQueue();
+  await h.turnEngine.replay();
     assert.equal(h.calls.prompts.length, 0);
     assert.equal(st.modelSeenSeqs.size, 0);
     assert.deepEqual(seqs(st.unread), [1]);
@@ -637,7 +644,6 @@ await test('N-01 message detail rechecks noContext and current member context po
   st.recentMessages[0].noContext = true;
   assert.equal((await request('message-detail', { query: '&messageId=1' })).status, 403);
   st.recentMessages[0].noContext = false;
-  h.cfg.architecture.gateV2 = true;
   h.cfg.ignore.sendQQ = ['789'];
   assert.equal((await request('message-detail', { query: '&messageId=1' })).status, 403, 'current hard denial wins over old flags');
   assert.equal((await request('/api/console/scheduler/message-detail', { admin: true, query: '&messageId=1' })).status, 200, 'console remains unfiltered');
@@ -711,7 +717,6 @@ await test('C-06 / R-07 agent state, prompt and participation hide noContext mes
 });
 
 await test('R-03 historical reads recheck context and hard denial without mutating stored messages', async ({ h, st, request, append }) => {
-  h.cfg.architecture.gateV2 = true;
   append('formerly visible source');
   const before = plain(st.unread);
   const setFlags = flags => {
@@ -782,7 +787,7 @@ await test('R-03 v1 context and batch builders filter current policy before budg
 await test('R-03 v1 summary flush rechecks context and media while retaining actors across recent eviction', async () => {
   const state = {};
   const deliveries = [];
-  const b = { cfg: { architecture: { gateV2: true } },
+  const b = { modeForKey: () => 'chat', cfg: { architecture: { gateV2: true } },
     social: { recentMessages: new Map(), pendingSummaries: new Map() },
     gateDecide: ({ qq }) => ({ allowed: qq !== '790', flags: { context: qq !== '789', memory: true } }),
     getSocialV2State: () => state, saveSocialV2State: () => true,
@@ -830,7 +835,6 @@ await test('R-03 v1 active batches exclude newly hidden and silent-context media
 });
 
 await test('R-03 forward reads retain root visibility for cached nested IDs and media', async ({ h, st, request, append }) => {
-  h.cfg.architecture.gateV2 = true;
   append('forward root', { forwards: ['policy-root'] });
   const image = { kind: 'image', file: 'policy-forward-image' };
   h.bot.raw = async (action, { id }) => ({ messages: [{ sender: { user_id: 123, nickname: 'node' }, content:
@@ -845,7 +849,6 @@ await test('R-03 forward reads retain root visibility for cached nested IDs and 
 });
 
 await test('R-03 quoted historical authors are rechecked through sourceQqs independently of the sender', async ({ h, st, request, append }) => {
-  h.cfg.architecture.gateV2 = true;
   append('visible sender quoting restricted original');
   st.unread[0].sourceQqs = ['789', '790'];
   h.cfg.ignore.sendQQ = ['790'];
@@ -857,7 +860,6 @@ await test('R-03 quoted historical authors are rechecked through sourceQqs indep
 });
 
 await test('R-03 wait filters current hidden history before receipts and capacity', async ({ h, st, request, append }) => {
-  h.cfg.architecture.gateV2 = true;
   append('visible pending');
   append('hidden by current context');
   st.unread[1].sourceQqs = ['789', '790'];
@@ -870,7 +872,6 @@ await test('R-03 wait filters current hidden history before receipts and capacit
 });
 
 await test('R-03 reply wait fallback cannot infer unfinished text from hidden history', async ({ h, st, request, append }) => {
-  h.cfg.architecture.gateV2 = true;
   append('visible complete。');
   await request('unread');
   append('hidden，');
@@ -884,7 +885,6 @@ await test('R-03 reply wait fallback cannot infer unfinished text from hidden hi
 });
 
 await test('R-03 images reject dynamically hidden sources before fetching cached media', async ({ h, st, request, append }) => {
-  h.cfg.architecture.gateV2 = true;
   append('image source', { id: '8301', media: [{ kind: 'image', file: 'policy-image' }] });
   const message = st.unread[0];
   for (const restriction of ['context', 'noContext', 'sourceQqs']) {
@@ -903,7 +903,6 @@ await test('R-03 images reject dynamically hidden sources before fetching cached
 });
 
 await test('R-03 images recheck source restrictions after asynchronous fetch', async ({ h, st, request, append }) => {
-  h.cfg.architecture.gateV2 = true;
   append('async image', { id: '8302', media: [{ kind: 'image', file: 'async-policy-image' }] });
   const original = h.bot.getImage.bind(h.bot);
   const message = st.unread[0];
@@ -930,7 +929,6 @@ await test('R-03 images recheck source restrictions after asynchronous fetch', a
 });
 
 await test('R-03 visible images persist all model sources before window eviction', async ({ h, st, request, append }) => {
-  h.cfg.architecture.gateV2 = true;
   append('visible memory-restricted image', { id: '8303', media: [{ kind: 'image', file: 'tracked-policy-image' }] });
   st.unread[0].sourceQqs = ['789', '791'];
   // Exercise the real route without the HTTP wrapper's rolling-window union.
@@ -1040,7 +1038,6 @@ await test('P2 in-flight images reject real in-place token retirement before exp
 });
 
 await test('R-03 image reads cannot expose an obsolete session after fetch', async ({ h, st, request, append }) => {
-  h.cfg.architecture.gateV2 = true;
   append('obsolete image', { id: '8304', media: [{ kind: 'image', file: 'obsolete-policy-image' }] });
   const original = h.bot.getImage.bind(h.bot);
   h.bot.getImage = async params => {
@@ -1056,7 +1053,6 @@ await test('R-03 image reads cannot expose an obsolete session after fetch', asy
 });
 
 await test('R-03 images fail closed for cache-only unknown sources with gateV2', async ({ h, st, request, append }) => {
-  h.cfg.architecture.gateV2 = true;
   append('evicted cached image', { id: '8305', media: [{ kind: 'image', file: 'cache-only-policy-image' }] });
   st.recentMessages = []; st.unread = [];
   const result = await request('/api/agent/images/message', { query: '&messageId=8305' });
@@ -1066,7 +1062,6 @@ await test('R-03 images fail closed for cache-only unknown sources with gateV2',
 });
 
 await test('R-03 current-input exception preserves sender plain but never restricted quoted history', async ({ h, st, append }) => {
-  h.cfg.architecture.gateV2 = true;
   append('quoted-private-history\ncurrent-sender-input');
   const message = st.unread[0];
   message.userId = '790'; message.sourceQqs = ['790', '789'];
@@ -1089,8 +1084,7 @@ await test('R-03 current-input exception preserves sender plain but never restri
 
 for (const reason of ['bootstrap', 'atMention@seq1']) {
   await test(`R-03 real ${reason} delivery cannot restore hard-denied quoted history`, async ({ h, st, append }) => {
-    h.cfg.architecture.gateV2 = true;
-    append('hard-denied-quote-secret\ncurrent-input-public');
+      append('hard-denied-quote-secret\ncurrent-input-public');
     st.unread[0].plain = 'current-input-public';
     st.unread[0].tail = 'current-input-public';
     st.unread[0].sourceQqs = ['789', '790'];

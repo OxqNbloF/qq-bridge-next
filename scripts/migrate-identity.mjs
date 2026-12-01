@@ -1,3 +1,4 @@
+import { conversationDocumentPaths, readConversationState } from '../src/store/conversation-documents.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -34,8 +35,7 @@ export function migrateIdentity({ stateDir, apply = false }) {
     }
   }
   const socialFile = path.join(stateDir, 'social-v2.json');
-  const social = fs.existsSync(socialFile) ? JSON.parse(fs.readFileSync(socialFile, 'utf8')) : {};
-  if (social.schemaVersion > 1) throw new Error('会话状态版本过新，拒绝迁移');
+  const social = readConversationState(conversationDocumentPaths(socialFile)) ?? {};
   for (const [rawKey, state] of Object.entries(social.conversations ?? {})) {
     const key = canonicalV2Key(rawKey);
     if (!key) continue;
